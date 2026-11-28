@@ -499,15 +499,16 @@ async function filasDe(desde: string, hasta: string, por: PorMes) {
 }
 
 /**
- * Lo que se paga en el mes (también lo de mes vencido del mes anterior): cada pago con su estado, los totales, las
- * alertas y el análisis de la IA (si lo hay).
+ * El mes: cada pago con su estado, los totales, las alertas y el análisis de la IA (si lo hay). por: lo que se paga en
+ * el mes (también lo de mes vencido del anterior; de entrada) o lo que corresponde al mes (aunque se pague después).
  */
-export async function verMes(periodo: string) {
+export async function verMes(periodo: string, por: PorMes = "pago") {
   await prepararMes(periodo);
+  if (por === "corresponde") await prepararCorresponde(periodo);
   const hoy = hoyIso();
   const [filas, anteriores, cat, [analisis]] = await Promise.all([
-    filasDe(periodo, periodo, "pago"),
-    filasDe(sumarMeses(periodo, -1), sumarMeses(periodo, -1), "pago"),
+    filasDe(periodo, periodo, por),
+    filasDe(sumarMeses(periodo, -1), sumarMeses(periodo, -1), por),
     catalogos(),
     db.select().from(pagoAnalisis).where(eq(pagoAnalisis.periodo, periodo)),
   ]);
@@ -523,6 +524,7 @@ export async function verMes(periodo: string) {
   );
   return {
     periodo,
+    por,
     nombre: nombreMes(periodo),
     items,
     totales: {

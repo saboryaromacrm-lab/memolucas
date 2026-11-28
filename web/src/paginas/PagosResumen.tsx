@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { SelectorMes } from "../componentes/SelectorMes";
+import { SelectorMes, SelectorPor, usePorMes } from "../componentes/SelectorMes";
 import { Cargando } from "../componentes/ui";
 import { plata } from "../lib/numeros";
 import { mesCorto, nombreMes, plataTotales, sumarMeses } from "../lib/pagos";
-import { useRecordado } from "../lib/recordado";
-import type { GrupoPagos, PorMes, ResumenPagos } from "../lib/tipos";
+import type { GrupoPagos, ResumenPagos } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
 
 /**
@@ -13,7 +12,7 @@ import { useDatos } from "../lib/vivo";
  * contador. De entrada por el mes al que corresponde cada pago (el gasto); también por el mes en que se paga.
  */
 export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriodo: (p: string) => void }) {
-  const [por, setPor] = useRecordado<{ v: PorMes }>("pagos-resumen-por", { v: "corresponde" });
+  const [por, setPor] = usePorMes();
   const { datos } = useDatos<ResumenPagos>(`/api/pagos/resumen?periodo=${periodo}&por=${por.v}`, ["pagos"]);
   const [desde, setDesde] = useState(sumarMeses(periodo, -2));
   const [hasta, setHasta] = useState(periodo);
@@ -25,18 +24,7 @@ export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriod
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <SelectorMes periodo={periodo} onPeriodo={onPeriodo} />
-        <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs" role="radiogroup" aria-label="Ver por">
-          {(
-            [
-              ["corresponde", "Por mes del gasto"],
-              ["pago", "Por mes de pago"],
-            ] as const
-          ).map(([v, texto]) => (
-            <button key={v} role="radio" aria-checked={por.v === v} onClick={() => setPor({ v })} className={`min-h-8 rounded-md px-2.5 font-medium ${por.v === v ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
-              {texto}
-            </button>
-          ))}
-        </div>
+        <SelectorPor por={por.v} onPor={(v) => setPor({ v })} />
         <span className="text-xs text-slate-500">
           {por.v === "corresponde" ? "Cada pago en el mes al que corresponde (el F-931 de octubre, en octubre, aunque se pague en noviembre)." : "Cada pago en el mes en que se paga."}
         </span>

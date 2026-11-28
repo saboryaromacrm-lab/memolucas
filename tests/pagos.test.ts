@@ -740,6 +740,18 @@ describe("Pagos", () => {
     expect(total(await resumenPagos("2026-11"))).toBe(450000 + 99800 + 650000);
     expect(total(await resumenPagos("2026-10", "pago"))).toBe(99800);
     expect(total(await resumenPagos("2026-11", "pago"))).toBe(450000 + 99800 + 650000);
+    // «Este mes» por lo que corresponde: octubre trae su F-931 (se paga en noviembre) y noviembre no trae el de octubre.
+    const corresponde = async (p: string) => (await verMes(p, "corresponde")).items.map((i) => [i.nombre, i.periodo, i.mesPago]);
+    expect(await corresponde("2026-10")).toEqual([
+      ["Monotributo", "2026-10", "2026-10"],
+      ["F-931", "2026-10", "2026-11"], // Por vencimiento: el 10/11.
+    ]);
+    expect(await corresponde("2026-11")).toEqual([
+      ["Alquiler", "2026-11", "2026-11"],
+      ["Monotributo", "2026-11", "2026-11"],
+      ["F-931", "2026-11", "2026-12"],
+    ]);
+    expect((await verMes("2026-10", "corresponde")).totales.total.ARS).toBe(450000 + 99800);
 
     // El resumen de la contadora de octubre, cargado en noviembre: va al F-931 de octubre y lo nuevo es de octubre en adelante.
     const contadora = await crearPersona({ nombre: "Contadora", saldoInicial: 0 });

@@ -1,13 +1,13 @@
 import { useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Ban, Check, FileText, Paperclip, Pencil, Plus, RotateCcw, Sparkles, Trash2, Undo2, Wallet } from "lucide-react";
 import { ElegirForma } from "../componentes/FormasPago";
-import { SelectorMes } from "../componentes/SelectorMes";
+import { SelectorMes, SelectorPor, usePorMes } from "../componentes/SelectorMes";
 import { Boton, Cargando, Deslizable, MenuAcciones, Modal, Vacio, useAccion } from "../componentes/ui";
 import { api, del, post, put } from "../lib/api";
 import { ahora } from "../lib/fechas";
 import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diaMes, nombreMes, plataTotales, soloMes } from "../lib/pagos";
-import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago } from "../lib/tipos";
+import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes } from "../lib/tipos";
 import { ElegirCategoria } from "./PagosFijo";
 import { useDatos } from "../lib/vivo";
 
@@ -21,9 +21,13 @@ const GRUPOS: { titulo: string; de: (i: ItemPago) => boolean; color?: string }[]
 ];
 const ETIQUETA_ORIGEN: Partial<Record<ItemPago["origen"], string>> = { suscripcion: "De Suscripciones", tarjeta: "De Tarjetas" };
 
-/** Lo que se paga en el mes: el mes y «+ Pago» arriba, los totales, las alertas y la lista con sus filtros. */
+/**
+ * El mes (lo que corresponde al mes o lo que se paga en el mes): el mes y «+ Pago» arriba, los totales, las alertas y
+ * la lista con sus filtros.
+ */
 export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string; onPeriodo: (p: string) => void; onConfigurar: () => void }) {
-  const { datos } = useDatos<MesPagos>(`/api/pagos/mes?periodo=${periodo}`, ["pagos", "suscripciones", "tarjetas"]);
+  const [por, setPor] = usePorMes();
+  const { datos } = useDatos<MesPagos>(`/api/pagos/mes?periodo=${periodo}&por=${por.v}`, ["pagos", "suscripciones", "tarjetas"]);
   const config = useDatos<ConfigPagos>("/api/pagos/config", ["pagos", "tarjetas"]).datos;
   const [filtro, setFiltro] = useState<Filtro>({ tipo: "todos" });
   /** Con qué se pagó (solo lo pagado). */
@@ -72,6 +76,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <SelectorMes periodo={periodo} onPeriodo={onPeriodo} />
+        <SelectorPor por={por.v} onPor={(v) => setPor({ v })} />
         {datos.items.length > 0 && (
           <Boton chico icono={<Sparkles className="size-3.5" />} cargando={analizando} onClick={() => void analizar()} title="Usa la IA: cuesta unos centavos de dólar">
             {datos.analisis ? "Actualizar análisis" : "Pedir análisis"}
@@ -182,6 +187,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
                     <Fila
                       key={i.id}
                       i={i}
+                      por={datos.por}
                       parte={parteDe(i)}
                       onPagar={() => setPago({ i, corregir: false })}
                       acciones={[
@@ -226,7 +232,8 @@ function Cifra({ titulo, valor, detalle, color, children }: { titulo: string; va
 }
 
 /** parte: con el filtro de un lugar, lo que le toca a ese lugar de un pago repartido. */
-function Fila({ i, parte, onPagar, acciones }: { i: ItemPago; parte?: PartePago; onPagar: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
+/** por: si el mes muestra lo que corresponde (lo de mes vencido dice cuándo se paga) o lo que se paga (de qué mes es). */
+function Fila({ i, por, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; parte?: PartePago; onPagar: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
   const etiqueta = i.boleta !== null ? "Boleta" : ETIQUETA_ORIGEN[i.origen];
   const pendiente = i.estado === "pendiente" || i.estado === "parcial";
   return (
@@ -239,7 +246,7 @@ function Fila({ i, parte, onPagar, acciones }: { i: ItemPago; parte?: PartePago;
           {etiqueta && <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${i.boleta !== null ? "bg-amber-100 text-amber-800" : "bg-sky-100 text-sky-800"}`}>{etiqueta}</span>}
           {i.periodo !== i.mesPago && (
             <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-800" title={`Corresponde a ${nombreMes(i.periodo).toLowerCase()}: se paga en ${nombreMes(i.mesPago).toLowerCase()}`}>
-              De {soloMes(i.periodo)}
+              {por === "corresponde" ? `Se paga en ${soloMes(i.mesPago)}` : `De ${soloMes(i.periodo)}`}
             </span>
           )}
           {i.comprobante && <Paperclip className="size-3.5 text-slate-400" aria-label="Con comprobante" />}
