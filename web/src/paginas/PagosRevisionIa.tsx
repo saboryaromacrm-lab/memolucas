@@ -11,7 +11,7 @@ import { ModalFijo } from "./PagosFijo";
 
 // La revisión de lo que arma la IA de Pagos (y de una carga que se corrige): los conceptos nuevos, cambiados y
 // borrados; los montos de cada mes (cada uno con su mes y, si ya está pagado, con qué y cuándo); los pagos sueltos; el
-// resumen contra el total de la imagen; «Así te va a quedar», mes por mes; y, al aplicar, los avisos de lo que no quedó
+// resumen contra el total de la imagen; «Así te va a quedar», por mes al que corresponde; y, al aplicar, los avisos de lo que no quedó
 // pagado y recordar las correcciones para la próxima.
 
 /** A qué pago va un monto: un concepto que ya tenés, uno nuevo de esta revisión (ref) o un pago puntual. */
@@ -258,15 +258,15 @@ export function RevisionIa({
   }
   const total = [...porLugar.values()].reduce((s, x) => s + x, 0);
 
-  /** «Así te va a quedar»: lo que vas a ver en cada mes (el de pago) y si queda pagado. */
+  /** «Así te va a quedar»: lo de cada mes al que corresponde (el gasto), en qué mes se paga y si queda pagado. */
   const quedan = new Map<string, string[]>();
   const anotar = (mes: string, texto: string) => quedan.set(mes, [...(quedan.get(mes) ?? []), texto]);
   for (const f of aplicables) {
     if (f.tipo === "monto") {
       const c = conceptoDe(f.destino);
       const mesPago = sumarMeses(f.mes, c?.desfase ?? 0);
-      const de = mesPago !== f.mes ? ` (de ${soloMes(f.mes)})` : "";
-      anotar(mesPago, `${nombreDestino(f.destino).split(" · ")[0]}${de}: ${plata(f.monto)} — ${f.pagadoCon ? `pagado el ${fechaCorta(f.fechaPago ?? fechaTodos)} con ${nombreForma(f.pagadoCon)}` : f.pagado ? "ya estaba pagado" : "para pagar"}`);
+      const seVe = mesPago !== f.mes ? ` · se paga en ${soloMes(mesPago)}` : "";
+      anotar(f.mes, `${nombreDestino(f.destino).split(" · ")[0]}: ${plata(f.monto)}${seVe} — ${f.pagadoCon ? `pagado el ${fechaCorta(f.fechaPago ?? fechaTodos)} con ${nombreForma(f.pagadoCon)}` : f.pagado ? "ya estaba pagado" : "para pagar"}`);
     } else if (f.tipo === "suelto") {
       const s = f.suelto;
       anotar(s.fecha.slice(0, 7), `${s.nombre} (suelto): ${plata(s.monto, s.moneda)} — ${s.pagadoCon ? `pagado el ${fechaCorta(s.fecha)} con ${nombreForma(s.pagadoCon)}` : `para pagar el ${fechaCorta(s.fecha)}`}`);
@@ -690,7 +690,7 @@ export function RevisionIa({
                 .sort(([a], [b]) => a.localeCompare(b))
                 .map(([mes, lineas]) => (
                   <div key={mes}>
-                    <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">En {nombreMes(mes).toLowerCase()}</div>
+                    <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Corresponden a {nombreMes(mes).toLowerCase()}</div>
                     <ul className="list-disc pl-5 text-slate-700">
                       {lineas.map((l, k) => (
                         <li key={k}>{l}</li>
