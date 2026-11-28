@@ -25,7 +25,7 @@ export type FilaIa = (
   | { tipo: "nuevo"; fijo: FijoPropuesto; ref: string; desde: string; ia: FijoPropuesto | null }
   | { tipo: "cambio"; antes: FijoPago; fijo: FijoPropuesto; ia: FijoPropuesto }
   | { tipo: "borrar"; antes: FijoPago }
-  | ({ tipo: "monto"; destino: Destino; mes: string; monto: number; antes: number | null; pagado: boolean; original: string; ia: Destino | null } & Pagado)
+  | ({ tipo: "monto"; destino: Destino; mes: string; monto: number; antes: number | null; pagado: boolean; original: string; ia: Destino | null; nota: string } & Pagado)
   | { tipo: "suelto"; suelto: SueltoPropuesto; original: string }
 ) & { elegido?: boolean };
 type Fila = FilaIa & { clave: number; elegido: boolean };
@@ -46,7 +46,7 @@ const ETIQUETA_CAMPO: Record<CampoFijo, string> = {
   frecuencia: "Frecuencia",
   forma: "Forma de pago",
   cuenta: "Cuenta",
-  nota: "Nota",
+  nota: "Observación",
 };
 const INSIGNIA: Record<Fila["tipo"], [string, string]> = {
   nuevo: ["Nuevo", "bg-emerald-100 text-emerald-800"],
@@ -84,9 +84,9 @@ export function filasDePropuesta(
     ...p.cambios.map((c) => ({ tipo: "cambio" as const, antes: c.antes, fijo: c.despues, ia: c.despues })),
     ...p.nuevos.map(({ ref, desde, ...fijo }) => ({ tipo: "nuevo" as const, fijo, ref, desde, ia: fijo })),
     ...p.borrar.map((antes) => ({ tipo: "borrar" as const, antes, ...(elegirBorrados ? { elegido: true } : {}) })),
-    ...p.montos.map(({ mes, monto, nombre, lugar, antes, pagado, pagadoCon, fechaPago, original, ...a }) => {
+    ...p.montos.map(({ mes, monto, nombre, lugar, antes, pagado, pagadoCon, fechaPago, original, nota, ...a }) => {
       const destino: Destino = "fijoId" in a ? { fijoId: a.fijoId } : "ref" in a ? { ref: a.ref } : { itemId: a.itemId, nombre, lugar };
-      return { tipo: "monto" as const, destino, mes, monto, antes, pagado, original: original ?? "", ia: destino, pagadoCon: pagadoCon ?? null, fechaPago: fechaPago ?? null };
+      return { tipo: "monto" as const, destino, mes, monto, antes, pagado, original: original ?? "", ia: destino, pagadoCon: pagadoCon ?? null, fechaPago: fechaPago ?? null, nota: nota ?? "" };
     }),
     ...p.sueltos.map(({ original, pagadoCon, ...suelto }) => ({ tipo: "suelto" as const, suelto: { ...suelto, pagadoCon: pagadoCon ?? null }, original: original ?? "" })),
   ];
@@ -305,11 +305,11 @@ export function RevisionIa({
       nuevos: aplicables.flatMap((f) => (f.tipo === "nuevo" ? [{ ...f.fijo, ref: f.ref, desde: f.desde }] : [])),
       cambios: aplicables.flatMap((f) => (f.tipo === "cambio" ? [{ id: f.antes.id, ...f.fijo }] : [])),
       borrar: aplicables.flatMap((f) => (f.tipo === "borrar" ? [f.antes.id] : [])),
-      // A un pago que ya tenés, solo si cambia el monto o queda pagado.
+      // A un pago que ya tenés, solo si cambia el monto, queda pagado o lleva una observación.
       montos: aplicables.flatMap((f) => {
-        if (f.tipo !== "monto" || ("ref" in f.destino ? false : f.monto === f.antes && !f.pagadoCon)) return [];
+        if (f.tipo !== "monto" || ("ref" in f.destino ? false : f.monto === f.antes && !f.pagadoCon && !f.nota.trim())) return [];
         const destino = "fijoId" in f.destino ? { fijoId: f.destino.fijoId } : "ref" in f.destino ? { ref: f.destino.ref } : { itemId: f.destino.itemId };
-        return [{ ...destino, mes: f.mes, monto: f.monto, ...(f.pagadoCon ? { pagadoCon: f.pagadoCon, fechaPago: f.fechaPago ?? fechaTodos } : {}) }];
+        return [{ ...destino, mes: f.mes, monto: f.monto, ...(f.pagadoCon ? { pagadoCon: f.pagadoCon, fechaPago: f.fechaPago ?? fechaTodos } : {}), ...(f.nota.trim() ? { nota: f.nota.trim() } : {}) }];
       }),
       sueltos: aplicables.flatMap((f) => {
         if (f.tipo !== "suelto") return [];
@@ -480,6 +480,16 @@ export function RevisionIa({
           )}
           {f.tipo === "monto" && !f.pagado && campoPagado(f, f.pagadoCon, f.fechaPago, (fecha) => cambiar(f.clave, (x) => (x.tipo === "monto" ? { ...x, fechaPago: fecha } : x)))}
           {f.tipo === "suelto" && campoPagado(f, f.suelto.pagadoCon, f.suelto.fecha, (fecha) => cambiar(f.clave, (x) => (x.tipo === "suelto" ? { ...x, suelto: { ...x.suelto, fecha } } : x)))}
+          {(f.tipo === "monto" || f.tipo === "suelto") && (
+            <input
+              className="campo h-8 py-0 text-xs"
+              maxLength={500}
+              placeholder="Observación de este pago (opcional): Cuota 67…"
+              value={f.tipo === "monto" ? f.nota : f.suelto.nota}
+              onChange={(e) => cambiar(f.clave, (x) => (x.tipo === "monto" ? { ...x, nota: e.target.value } : x.tipo === "suelto" ? { ...x, suelto: { ...x.suelto, nota: e.target.value } } : x))}
+              aria-label="Observación de este pago"
+            />
+          )}
           {original && (
             <div className="text-xs text-slate-400">
               En la imagen: «{original}»{f.tipo === "nuevo" && f.ia ? ` ${plata(f.ia.monto, f.ia.moneda)}` : ""}
@@ -635,7 +645,7 @@ export function RevisionIa({
               chico
               icono={<Plus className="size-3.5" />}
               onClick={() =>
-                setFilas((fs) => [...fs, { tipo: "monto", destino: { fijoId: tuyos[0].id }, mes: periodoActual(), monto: 0, antes: null, pagado: false, original: "", ia: null, pagadoCon: null, fechaPago: null, clave: siguiente, elegido: true }])
+                setFilas((fs) => [...fs, { tipo: "monto", destino: { fijoId: tuyos[0].id }, mes: periodoActual(), monto: 0, antes: null, pagado: false, original: "", ia: null, pagadoCon: null, fechaPago: null, nota: "", clave: siguiente, elegido: true }])
               }
             >
               Monto a un pago que ya tengo

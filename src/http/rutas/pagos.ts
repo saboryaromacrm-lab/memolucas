@@ -75,7 +75,7 @@ const IdCarga = z.number().int().positive().optional();
 /** Un monto de un mes (el mes al que corresponde): a un concepto, a uno nuevo de la misma carga (ref) o a un pago puntual. */
 const MontoCarga = z
   .union([z.object({ fijoId: IdFijo }), z.object({ ref: z.string().min(1).max(20) }), z.object({ itemId: IdFijo })])
-  .and(z.object({ mes: Periodo, monto: Monto, pagadoCon: IdForma.optional(), fechaPago: Fecha.optional() }));
+  .and(z.object({ mes: Periodo, monto: Monto, pagadoCon: IdForma.optional(), fechaPago: Fecha.optional(), nota: z.string().max(500).optional() }));
 /** Un pago de una sola vez, de un lugar (también uno nuevo) o general. */
 const SueltoCarga = z.object({
   alcance: z.enum(["lugar", "general"]),

@@ -10,7 +10,7 @@ import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diaMes, nombreMes, plataTotales, soloMes } from "../lib/pagos";
 import { useSuscripciones } from "../lib/suscripciones";
 import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes } from "../lib/tipos";
-import { ElegirCategoria } from "./PagosFijo";
+import { CampoObservacion, ElegirCategoria } from "./PagosFijo";
 import { ModalDondeVa } from "./Suscripciones";
 import { useDatos } from "../lib/vivo";
 
@@ -197,7 +197,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
                       onPagar={() => setPago({ i, corregir: false })}
                       acciones={[
                         (i.estado === "pagado" || i.estado === "parcial") && { texto: "Editar pago (forma, fecha o monto)", icono: <Wallet />, onClick: () => setPago({ i, corregir: true }) },
-                        { texto: "Monto, vencimiento o nota del mes", icono: <Pencil />, onClick: () => setEditando(i) },
+                        { texto: "Monto, vencimiento u observación del mes", icono: <Pencil />, onClick: () => setEditando(i) },
                         !!i.suscripcionId && { texto: "Dónde va (lugar y categoría)", icono: <MapPin />, onClick: () => setDondeVa(i.suscripcionId) },
                         { texto: i.comprobante ? "Cambiar el comprobante" : "Adjuntar comprobante", icono: <Paperclip />, onClick: () => (setParaComprobante(i), comprobante.current?.click()) },
                         !!i.comprobante && { texto: "Ver comprobante", icono: <FileText />, onClick: () => void window.open(`/api/pagos/${i.id}/comprobante`, "_blank") },
@@ -267,7 +267,8 @@ function Fila({ i, por, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; 
           )}
           {i.comprobante && <Paperclip className="size-3.5 text-slate-400" aria-label="Con comprobante" />}
         </div>
-        <div className="truncate text-xs text-slate-500">{[i.categoria, i.cuenta, i.nota].filter(Boolean).join(" · ")}</div>
+        <div className="truncate text-xs text-slate-500">{[i.categoria, i.cuenta].filter(Boolean).join(" · ")}</div>
+        {(i.notaConcepto || i.nota) && <div className="whitespace-pre-line break-words text-xs text-slate-500">{[i.notaConcepto, i.nota].filter(Boolean).join(" · ")}</div>}
         {i.extraido && (
           <Link to={`/tarjetas#tarjeta-${i.extraido.tarjetaId}`} className="block text-[11px] leading-snug text-slate-400 hover:text-marca-oscuro hover:underline">
             Extraído de Tarjetas · {i.extraido.tarjeta} · resumen del {diaMes(i.extraido.cierre)}
@@ -421,10 +422,7 @@ function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
           <span className="etiqueta">Vence (opcional)</span>
           <input className="campo" type="date" value={vence} onChange={(e) => setVence(e.target.value)} />
         </label>
-        <label className="col-span-2 block">
-          <span className="etiqueta">Nota</span>
-          <input className="campo" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Opcional" />
-        </label>
+        <CampoObservacion valor={nota} onCambio={setNota} ayuda="Solo de este pago (por ejemplo, «Cuota 67»). La de todos los meses va en el concepto." />
       </div>
     </Modal>
   );
@@ -499,6 +497,7 @@ function ModalSuelto({ config, periodo, onCerrar }: { config: ConfigPagos; perio
           <span className="etiqueta">Fecha</span>
           <input className="campo" type="date" {...campo("fecha")} />
         </label>
+        <CampoObservacion valor={f.nota} onCambio={(nota) => setF({ ...f, nota })} ayuda="Lo que quieras dejar anotado de este pago." />
         <label className="col-span-2 flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" className="size-4 accent-marca-oscuro" checked={f.pagado} onChange={(e) => setF({ ...f, pagado: e.target.checked })} />
           Ya está pagado (si no, queda para pagar en esa fecha)

@@ -342,7 +342,9 @@ export type ItemPago = {
   forma: string | null;
   pagadoEn: string | null;
   cuenta: string;
+  /** La observación de este pago, y la del concepto o la suscripción (la de todos los meses). */
   nota: string;
+  notaConcepto: string;
   origen: "fijo" | "suscripcion" | "tarjeta" | "suelto";
   fijoId: number | null;
   suscripcionId: number | null;
@@ -425,6 +427,8 @@ type DatosMonto = {
   pagadoCon: number | null;
   fechaPago: string | null;
   original?: string;
+  /** La observación de ese pago de ese mes. */
+  nota?: string;
 };
 /** Un pago de una sola vez (de un lugar o general). */
 export type SueltoPropuesto = {

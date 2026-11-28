@@ -414,11 +414,11 @@ describe("Pagos", () => {
       cambios: [],
       borrar: [],
       montos: [
-        { concepto: `#${f931}`, mes: "2026-11", monto: 493430, pagado_por: "", fecha_pago: "", como_figura: "F-931" },
-        { concepto: `#${ips}`, mes: "2026-11", monto: 26930, pagado_por: "", fecha_pago: "", como_figura: "IPS" }, // Mismo monto: igual se muestra (cuenta para el total).
-        { concepto: `#${f931}`, mes: "2026-11", monto: 1, pagado_por: "", fecha_pago: "", como_figura: "F-931" }, // Repetido: se toma el primero.
-        { concepto: "#999", mes: "2026-11", monto: 5, pagado_por: "", fecha_pago: "", como_figura: "?" }, // No existe: se avisa.
-        { concepto: "n1", mes: "2026-11", monto: 35412, pagado_por: "", fecha_pago: "", como_figura: "UTHGRA" },
+        { concepto: `#${f931}`, mes: "2026-11", monto: 493430, pagado_por: "", fecha_pago: "", observacion: "", como_figura: "F-931" },
+        { concepto: `#${ips}`, mes: "2026-11", monto: 26930, pagado_por: "", fecha_pago: "", observacion: "", como_figura: "IPS" }, // Mismo monto: igual se muestra (cuenta para el total).
+        { concepto: `#${f931}`, mes: "2026-11", monto: 1, pagado_por: "", fecha_pago: "", observacion: "", como_figura: "F-931" }, // Repetido: se toma el primero.
+        { concepto: "#999", mes: "2026-11", monto: 5, pagado_por: "", fecha_pago: "", observacion: "", como_figura: "?" }, // No existe: se avisa.
+        { concepto: "n1", mes: "2026-11", monto: 35412, pagado_por: "", fecha_pago: "", observacion: "", como_figura: "UTHGRA" },
       ],
       sueltos: [{ nombre: "Plomero", lugar: "Coffit", tipo: "negocio", categoria: "Otros", monto: 50000, moneda: "ARS", fecha: "2026-11-20", pagado_por: "efectivo", nota: "", como_figura: "PLOMERO" }],
       total: 605772,
@@ -432,7 +432,7 @@ describe("Pagos", () => {
     expect(system).toContain(`#${f931} | nombre: F-931 | alcance: lugar: Coffit`);
     expect(system).toContain("Coffit es otro negocio.");
     expect(r.montos).toEqual([
-      { fijoId: f931, mes: "2026-11", monto: 493430, nombre: "F-931", lugar: "Coffit", antes: 450000, pagado: false, pagadoCon: null, fechaPago: null, original: "F-931" },
+      { fijoId: f931, mes: "2026-11", monto: 493430, nombre: "F-931", lugar: "Coffit", antes: 450000, pagado: false, pagadoCon: null, fechaPago: null, original: "F-931", nota: "" },
       expect.objectContaining({ fijoId: ips, monto: 26930, antes: 26930, original: "IPS" }),
       expect.objectContaining({ ref: "n1", monto: 35412, antes: null, nombre: "UTHGRA", lugar: "Coffit" }),
     ]);
@@ -761,8 +761,8 @@ describe("Pagos", () => {
       cambios: [],
       borrar: [],
       montos: [
-        { concepto: `#${f931}`, mes: "2026-10", monto: 493430, pagado_por: "Lo pagó: Contadora", fecha_pago: "2026-11-12", como_figura: "F-931" },
-        { concepto: "u", mes: "2026-10", monto: 35412, pagado_por: "contadora", fecha_pago: "2026-11-12", como_figura: "UTHGRA" },
+        { concepto: `#${f931}`, mes: "2026-10", monto: 493430, pagado_por: "Lo pagó: Contadora", fecha_pago: "2026-11-12", observacion: "Formulario de octubre", como_figura: "F-931" },
+        { concepto: "u", mes: "2026-10", monto: 35412, pagado_por: "contadora", fecha_pago: "2026-11-12", observacion: "", como_figura: "UTHGRA" },
       ],
       sueltos: [],
       total: 528842,
@@ -774,7 +774,7 @@ describe("Pagos", () => {
     expect(system).toContain("pago: mes siguiente");
     expect(system).toContain("Mes vencido:");
     expect(leido.montos).toEqual([
-      expect.objectContaining({ fijoId: f931, mes: "2026-10", monto: 493430, antes: 450000, pagadoCon: pagoElla, fechaPago: "2026-11-12" }),
+      expect.objectContaining({ fijoId: f931, mes: "2026-10", monto: 493430, antes: 450000, pagadoCon: pagoElla, fechaPago: "2026-11-12", nota: "Formulario de octubre" }),
       expect.objectContaining({ ref: "u", mes: "2026-10", monto: 35412, antes: null, pagadoCon: pagoElla, fechaPago: "2026-11-12" }),
     ]);
     // El nuevo arranca en octubre, va a mes vencido y, como lo pagó la contadora, ella queda como forma fija.
@@ -783,9 +783,9 @@ describe("Pagos", () => {
     const res = await app.inject({ method: "POST", url: "/api/pagos/ia/aplicar", headers, payload: comoCarga(leido) });
     expect(res.json()).toEqual({ creados: 1, cambiados: 0, borrados: 0, montos: 2, sueltos: 0, avisos: [] });
     const nov = await verMes("2026-11");
-    expect(nov.items.filter((i) => i.periodo === "2026-10").map((i) => [i.nombre, i.monto, i.estado, i.pagadoEn, i.forma])).toEqual([
-      ["F-931", 493430, "pagado", "2026-11-12", "Lo pagó: Contadora"],
-      ["UTHGRA", 35412, "pagado", "2026-11-12", "Lo pagó: Contadora"],
+    expect(nov.items.filter((i) => i.periodo === "2026-10").map((i) => [i.nombre, i.monto, i.estado, i.pagadoEn, i.forma, i.nota])).toEqual([
+      ["F-931", 493430, "pagado", "2026-11-12", "Lo pagó: Contadora", "Formulario de octubre"],
+      ["UTHGRA", 35412, "pagado", "2026-11-12", "Lo pagó: Contadora", ""],
     ]);
     // El UTHGRA de noviembre se paga en diciembre; el de octubre no aparece en octubre.
     expect((await item("2026-12", "UTHGRA"))).toMatchObject({ periodo: "2026-11", estado: "pendiente" });
@@ -807,5 +807,9 @@ describe("Pagos", () => {
     r.ir(local("2026-12-07T10:00"));
     await avisarPagos();
     expect(wa.enviados[0].texto).toContain("• F-931 (de noviembre) · Express 1 — $ 450.000,00 · vence en 3 días");
+    // La observación del concepto (la de todos los meses) se ve en cada pago, junto con la de ese pago.
+    const f = (await listarFijos()).find((x) => x.id === f931)!;
+    await actualizarFijo(f931, { ...f, nota: "Plan 4410" });
+    expect(await item("2026-11", "F-931")).toMatchObject({ notaConcepto: "Plan 4410", nota: "Formulario de octubre" });
   });
 });

@@ -30,6 +30,17 @@ export function ElegirCategoria({ categorias, valor, onCambio }: { categorias: C
   );
 }
 
+/** La observación (hasta 500 letras, en varias líneas). ayuda: a qué se aplica. */
+export function CampoObservacion({ valor, onCambio, ayuda }: { valor: string; onCambio: (v: string) => void; ayuda: string }) {
+  return (
+    <label className="col-span-2 block">
+      <span className="etiqueta">Observación (opcional)</span>
+      <textarea className="campo min-h-16" maxLength={500} value={valor} onChange={(e) => onCambio(e.target.value)} />
+      <span className="mt-1 block text-[11px] text-slate-400">{ayuda}</span>
+    </label>
+  );
+}
+
 /** «A qué corresponde» mientras se edita. lugarId: el id elegido, o NUEVO (un lugar nuevo, se crea al guardar). */
 export type EstadoAlcance = {
   alcance: AlcancePago;
@@ -376,10 +387,7 @@ export function ModalFijo({
           <ElegirForma formas={config.formas} valor={formaId} onCambio={setFormaId} ninguna="Sin forma fija" />
           <span className="mt-1 block text-[11px] text-slate-400">Aparece marcada al tocar «Pagado». Sin forma fija, aparece la última que usaste.</span>
         </div>
-        <label className="col-span-2 block">
-          <span className="etiqueta">Nota</span>
-          <input className="campo" placeholder="Opcional" {...campo("nota")} />
-        </label>
+        <CampoObservacion valor={f.nota} onCambio={(nota) => setF({ ...f, nota })} ayuda="Vale para todos los meses (el número de plan, de cliente…): se ve en cada pago." />
       </div>
     </Modal>
   );
