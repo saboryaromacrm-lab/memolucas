@@ -274,6 +274,13 @@
       "when": 1795861662310,
       "tag": "0038_recuperar_cargas",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795891626354,
+      "tag": "0039_suscripciones_en_pagos",
+      "breakpoints": true
     }
   ]
 }

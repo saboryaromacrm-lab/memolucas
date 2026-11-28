@@ -4,20 +4,85 @@ import { Boton, Cargando, Encabezado, MenuAcciones, Modal, Vacio, useAccion } fr
 import { del, post, put } from "../lib/api";
 import { ahora } from "../lib/fechas";
 import { aCampo, aNumero, plata } from "../lib/numeros";
+import { describirAlcance } from "../lib/pagos";
 import { FRECUENCIAS, useSuscripciones } from "../lib/suscripciones";
 import { colorVencimiento, diasParaVencer, textoDias } from "../lib/vencimientos";
-import type { FrecuenciaSuscripcion, Suscripcion, Tarjeta } from "../lib/tipos";
+import type { ConfigPagos, FrecuenciaSuscripcion, Moneda, Suscripcion, Tarjeta } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
+import { armarAlcance, ElegirAlcance, ElegirCategoria, estadoAlcance } from "./PagosFijo";
 
 const fechaLarga = (iso: string) => iso.split("-").reverse().join("/");
 const nombreTarjeta = (t: Pick<Tarjeta, "nombre" | "ultimos4">) => `${t.nombre}${t.ultimos4 ? ` ···${t.ultimos4}` : ""}`;
 
 /** Las tarjetas, para elegir con cuál se paga cada suscripción. */
 const useTarjetas = () => useDatos<{ tarjetas: Tarjeta[] }>("/api/tarjetas", ["tarjetas"]).datos?.tarjetas ?? [];
+/** Los lugares y las categorías de Pagos, para elegir dónde va cada suscripción. */
+const useConfigPagos = () => useDatos<ConfigPagos>("/api/pagos/config", ["pagos", "tarjetas"]).datos;
+
+/** Dónde va en Pagos (lugar o reparto, y categoría) mientras se edita: lo que tenía, o general y «Suscripciones». */
+function useDondeVa(s: Suscripcion | null) {
+  const [donde, setDonde] = useState(() =>
+    estadoAlcance(s && { alcance: s.alcance, lugarId: s.lugarId, tipo: s.alcance === "general" ? (s.negocio ? "negocio" : "personal") : null, reparto: s.reparto }, "general", String(s?.lugarId ?? "")),
+  );
+  const [categoria, setCategoria] = useState(s?.categoria ?? "Suscripciones");
+  const armado = armarAlcance(donde);
+  return { donde, setDonde, categoria, setCategoria, valido: armado.valido && !!categoria.trim(), datos: { ...armado.alcance, categoria } };
+}
+
+function CamposDondeVa({ d, config, monto, moneda }: { d: ReturnType<typeof useDondeVa>; config: ConfigPagos; monto: number; moneda: Moneda }) {
+  return (
+    <>
+      <div className="col-span-2">
+        <span className="etiqueta">A qué corresponde en Pagos</span>
+        <ElegirAlcance e={d.donde} onCambio={d.setDonde} config={config} monto={monto} moneda={moneda} />
+      </div>
+      <div className="col-span-2">
+        <span className="etiqueta">Categoría en Pagos</span>
+        <ElegirCategoria categorias={config.categorias} valor={d.categoria} onCambio={d.setCategoria} />
+      </div>
+    </>
+  );
+}
+
+/** Dónde va en Pagos una suscripción (desde uno de sus pagos): lo que falta pagar lo toma; lo pagado queda. */
+export function ModalDondeVa({ s, onCerrar }: { s: Suscripcion; onCerrar: () => void }) {
+  const config = useConfigPagos();
+  const d = useDondeVa(s);
+  const accion = useAccion();
+  const guardar = async () => {
+    if (await accion(() => put(`/api/suscripciones/${s.id}/pagos`, d.datos), "Guardado")) onCerrar();
+  };
+  return (
+    <Modal
+      abierto
+      onCerrar={onCerrar}
+      titulo={`${s.nombre}: dónde va`}
+      ancho="max-w-lg"
+      pie={
+        <>
+          <Boton onClick={onCerrar}>Cancelar</Boton>
+          <Boton variante="primario" disabled={!d.valido} onClick={() => void guardar()}>
+            Guardar
+          </Boton>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-500">Vale para todos los meses: lo que falta pagar lo toma y lo ya pagado queda como estaba.</p>
+      {config ? (
+        <div className="grid grid-cols-2 gap-3">
+          <CamposDondeVa d={d} config={config} monto={s.monto} moneda={s.moneda} />
+        </div>
+      ) : (
+        <Cargando />
+      )}
+    </Modal>
+  );
+}
 
 export function Suscripciones() {
   const { datos } = useSuscripciones();
   const tarjetas = useTarjetas();
+  const lugares = useConfigPagos()?.lugares ?? [];
   const [editando, setEditando] = useState<Suscripcion | "nueva" | null>(null);
   const accion = useAccion();
   const pagarCon = (s: Suscripcion, tarjetaId: number) => accion(() => put(`/api/suscripciones/${s.id}/tarjeta`, { tarjetaId }), `${s.nombre}: suma al próximo resumen`);
@@ -62,6 +127,7 @@ export function Suscripciones() {
                   </div>
                   <div className="truncate text-xs text-slate-500">
                     {FRECUENCIAS[s.frecuencia]}
+                    {` · ${describirAlcance({ ...s, tipo: s.negocio ? "negocio" : "personal" }, lugares)} · ${s.categoria}`}
                     {tarjeta && (
                       <>
                         {" · "}
@@ -123,7 +189,8 @@ function FormSuscripcion({ s, onCerrar }: { s: Suscripcion | null; onCerrar: () 
     frecuencia: s?.frecuencia ?? ("mensual" as FrecuenciaSuscripcion),
     observacion: s?.observacion ?? "",
   });
-  const [negocio, setNegocio] = useState(s?.negocio ?? false);
+  const config = useConfigPagos();
+  const donde = useDondeVa(s);
   const [guardando, setGuardando] = useState(false);
   const accion = useAccion();
   const campo = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
@@ -138,7 +205,9 @@ function FormSuscripcion({ s, onCerrar }: { s: Suscripcion | null; onCerrar: () 
       monto: aNumero(f.monto) ?? 0,
       tarjetaId: pago && pago !== "otro" ? Number(pago) : null,
       sinTarjeta: pago === "otro",
-      negocio,
+      ...donde.datos,
+      // De negocio o personal, si es general (en un lugar o repartida, lo dicen los lugares).
+      negocio: donde.datos.tipo ? donde.datos.tipo === "negocio" : (s?.negocio ?? false),
     };
     const ok = await accion(() => (s ? put(`/api/suscripciones/${s.id}`, datos) : post("/api/suscripciones", datos)), s ? "Suscripción guardada" : "Suscripción creada");
     setGuardando(false);
@@ -154,7 +223,7 @@ function FormSuscripcion({ s, onCerrar }: { s: Suscripcion | null; onCerrar: () 
       pie={
         <>
           <Boton onClick={onCerrar}>Cancelar</Boton>
-          <Boton variante="primario" cargando={guardando} disabled={!f.nombre.trim() || !f.fechaVto} onClick={() => void guardar()}>
+          <Boton variante="primario" cargando={guardando} disabled={!f.nombre.trim() || !f.fechaVto || !donde.valido} onClick={() => void guardar()}>
             Guardar
           </Boton>
         </>
@@ -210,10 +279,7 @@ function FormSuscripcion({ s, onCerrar }: { s: Suscripcion | null; onCerrar: () 
             <option value="otro">Otro medio (débito, transferencia…)</option>
           </select>
         </label>
-        <label className="col-span-2 flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" className="size-4 accent-marca-oscuro" checked={negocio} onChange={(e) => setNegocio(e.target.checked)} />
-          Es del negocio (en Pagos cuenta como negocio; si no, personal)
-        </label>
+        {config && <CamposDondeVa d={donde} config={config} monto={aNumero(f.monto) ?? 0} moneda={f.moneda} />}
         <label className="col-span-2 block">
           <span className="etiqueta">Observación (opcional)</span>
           <textarea className="campo min-h-16" {...campo("observacion")} />

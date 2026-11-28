@@ -246,8 +246,15 @@ export const suscripcion = pgTable(
     /** Con qué tarjeta se paga (suma al próximo resumen de esa tarjeta). sinTarjeta: se paga con otro medio. */
     tarjetaId: integer("tarjeta_id").references(() => tarjeta.id, { onDelete: "set null" }),
     sinTarjeta: boolean("sin_tarjeta").notNull().default(false),
-    /** Es del negocio (en Pagos cuenta como "General · negocio"; si no, personal). */
+    /** Si es general, es del negocio (en Pagos cuenta como "General · negocio"; si no, personal). */
     negocio: boolean("negocio").notNull().default(false),
+    /** Dónde va en Pagos, como un fijo: un lugar, repartida entre lugares o general (de negocio o personal). */
+    alcance: text("alcance").$type<AlcancePago>().notNull().default("general"),
+    lugarId: integer("lugar_id").references(() => pagoLugar.id, { onDelete: "restrict" }),
+    reparto: jsonb("reparto").$type<RepartoPago>(),
+    categoria: text("categoria").notNull().default("Suscripciones"),
+    /** Cómo figura en el resumen de la tarjeta, si no se parece al nombre ("GOOGLE *YOUTUBEPREMIUM" para YouTube). */
+    comoFigura: text("como_figura").notNull().default(""),
     creadoEn: creadoEn(),
     actualizadoEn: ts("actualizado_en").notNull().defaultNow(),
   },
@@ -497,6 +504,8 @@ export const pagoMes = pgTable(
     formaId: integer("forma_id").references(() => pagoForma.id, { onDelete: "set null" }),
     /** Último pago (el de la parte que completó, si fue en partes). */
     pagadoEn: date("pagado_en"),
+    /** La suscripción se pagó con la tarjeta: el resumen de donde se sacó (su monto, fecha y forma). */
+    extraidoDe: integer("extraido_de").references(() => tarjetaResumen.id, { onDelete: "set null" }),
     avisoPrevioEnviado: boolean("aviso_previo_enviado").notNull().default(false),
     avisoDiaEnviado: boolean("aviso_dia_enviado").notNull().default(false),
     /** Comprobante (foto o PDF), cifrado en MEDIA/pagos. */

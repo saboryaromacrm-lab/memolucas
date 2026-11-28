@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { obtenerConfig } from "../../servicios/configuracion.js";
 import { guardarResumen, leerResumen } from "../../servicios/importar-resumen.js";
+import { pasarSuscripciones, proponerDelResumen, suscripcionesDeResumenes } from "../../servicios/pagos-suscripciones.js";
 import {
   actualizarCuota,
   actualizarTarjeta,
@@ -48,6 +49,21 @@ const DatosCompra = z.object({
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida"),
   cuotas: z.number().int().min(1).max(120).default(1),
 });
+/** Una suscripción del resumen revisada: a cuál va (null: una nueva con ese nombre) y dónde va en Pagos. */
+const SuscripcionAPagos = z.object({
+  comoFigura: z.string().trim().min(1).max(120),
+  monto: Plata,
+  moneda: z.enum(["ARS", "USD"]),
+  fecha: Fecha,
+  suscripcionId: z.number().int().positive().nullable(),
+  nombre: z.string().trim().max(120),
+  alcance: z.enum(["lugar", "repartido", "general"]),
+  lugarId: z.number().int().positive().nullable(),
+  tipo: z.enum(["negocio", "personal"]).nullable(),
+  reparto: z.array(z.object({ lugarId: z.number().int().positive(), porcentaje: z.number().min(0).max(100).nullable() })).max(50).nullable(),
+  categoria: z.string().trim().max(60),
+});
+const ListaAPagos = z.array(SuscripcionAPagos).max(100);
 /** Lo revisado en el panel después de leer el resumen. El saldo puede ser negativo (a favor). */
 const ResumenRevisado = z.object({
   cierre: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Falta la fecha de cierre"),
@@ -62,6 +78,7 @@ const ResumenRevisado = z.object({
   cuotas: z.array(DatosCuota.refine((c) => c.cuotaActual <= c.cuotaTotal, "Hay una cuota mayor que su total")).max(300),
   consumos: z.array(z.object({ nombre: z.string().trim().min(1).max(120), monto: z.number().min(0).max(1_000_000_000) })).max(300),
   cargos: z.array(z.object({ descripcion: z.string().trim().min(1).max(200), monto: z.number().min(-1_000_000_000).max(1_000_000_000) })).max(300),
+  suscripciones: ListaAPagos.default([]),
 });
 
 export const rutasTarjetas: FastifyPluginAsync = async (app) => {
@@ -92,8 +109,21 @@ export const rutasTarjetas: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
-  /** Claude lee el texto del resumen (sacado del PDF en el navegador, o pegado). No guarda nada. */
-  app.post("/tarjetas/leer-resumen", async (req) => leerResumen(z.object({ texto: z.string().trim().min(50, "Pegá el texto completo del resumen").max(200_000) }).parse(req.body).texto));
+  /**
+   * Claude lee el texto del resumen (sacado del PDF en el navegador, o pegado). No guarda nada. Las suscripciones vienen
+   * con la tuya que les corresponde y dónde van en Pagos, para revisarlas.
+   */
+  app.post("/tarjetas/:id/leer-resumen", async (req) => {
+    const id = Id.parse(req.params).id;
+    const { suscripciones, ...lectura } = await leerResumen(z.object({ texto: z.string().trim().min(50, "Pegá el texto completo del resumen").max(200_000) }).parse(req.body).texto);
+    return { ...lectura, suscripciones: await proponerDelResumen(id, lectura.cierre, lectura.vencimiento || null, suscripciones) };
+  });
+
+  /** Los resúmenes ya importados (desde que se usa Pagos) con sus suscripciones, para pasarlas a Pagos. */
+  app.get("/tarjetas/:id/suscripciones", async (req) => suscripcionesDeResumenes(Id.parse(req.params).id));
+
+  /** Pasa a Pagos las suscripciones revisadas de un resumen ya importado (reemplaza lo que había pasado). */
+  app.put("/tarjetas/resumenes/:id/suscripciones", async (req) => pasarSuscripciones(Id.parse(req.params).id, ListaAPagos.parse(req.body)));
 
   app.post("/tarjetas/:id/resumenes", async (req) => guardarResumen(Id.parse(req.params).id, ResumenRevisado.parse(req.body)));
 
