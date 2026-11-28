@@ -94,6 +94,7 @@ const MontoIa = z.object({
   pagado_por: z.string().describe('Si dice que ya está pagado: con qué, una de sus formas de pago tal cual figura (si lo pagó otra persona, su «Lo pagó: …»). Si no: ""'),
   fecha_pago: z.string().describe('Si ya está pagado y dice cuándo: "YYYY-MM-DD". Si no: ""'),
   como_figura: z.string().describe('El renglón tal cual figura; "" si no viene de un renglón'),
+  observacion: z.string().describe('Lo que pidió anotar de este pago de este mes (número de cuota, de factura…: "Cuota 67"); si no, ""'),
 });
 
 /** Un pago de una sola vez (no se repite): el plomero, un arreglo. */
@@ -318,6 +319,7 @@ Qué hacer:
 - Cada monto de un mes va en "montos", con el mes al que corresponde (el del gasto). Si reparte un pago en varios meses, un renglón por mes con su parte. Un monto de un concepto nuevo lleva su "ref".
 - Un resumen con montos (el de la contadora): cada renglón con un monto es un pago; los subtotales y el total no (el total general va en "total"). Un título con el nombre de un negocio dice de qué negocio son los renglones de abajo. Si es uno de lo que paga siempre (el mismo concepto y del mismo negocio), el monto va a ese "#id"; si no, es uno nuevo (mensual y variable, con nombre corto y legible, sin la sigla del negocio: "F-931 SYA" → "F-931").
 - Si dice que ya está pagado (o quién lo pagó: "lo pagó la contadora"), poné "pagado_por" y, si la dice, "fecha_pago".
+- Si pide anotar algo de un pago (el número de cuota, de factura), va en la "observacion" de ese monto (o en la "nota" del concepto si vale para todos los meses).
 - Lo de una sola vez, que no se repite, va en "sueltos".
 - No inventes montos, fechas ni datos que no dijo.
 ${FORMATOS}`;
@@ -368,7 +370,7 @@ ${FORMATOS}`;
       : puntual
         ? { nombre: puntual.nombre, lugar: puntual.lugar, antes: puntual.monto, pagado: false }
         : { nombre: nuevo!.nombre, lugar: nuevo!.lugarNuevo?.nombre ?? dondeVa(nuevo!, lugares), antes: null, pagado: false };
-    return [{ ...destino, mes, monto: m.monto, ...info, pagadoCon: elegirForma(formas, m.pagado_por)?.id ?? null, fechaPago: esFecha(m.fecha_pago) ? m.fecha_pago : null, original: m.como_figura.trim() }];
+    return [{ ...destino, mes, monto: m.monto, ...info, pagadoCon: elegirForma(formas, m.pagado_por)?.id ?? null, fechaPago: esFecha(m.fecha_pago) ? m.fecha_pago : null, original: m.como_figura.trim(), nota: m.observacion.trim() }];
   });
 
   // Los nuevos: desde el primer mes de sus montos (si no lo dijo) y, si siempre lo pagó la misma (la contadora), con esa forma.

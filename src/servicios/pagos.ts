@@ -424,17 +424,20 @@ type Lugar = typeof pagoLugar.$inferSelect;
 /** Una suscripción pagada con la tarjeta: de qué resumen se sacó. */
 export type Extraido = { tarjetaId: number; tarjeta: string; cierre: string };
 /**
- * Lo que hace falta para mostrar un pago: los lugares, el nombre de cada forma de pago, de qué resumen sale cada
- * suscripción extraída y, por resumen de tarjeta (tarjeta|vencimiento), cuánto de él ya está pagado en sus suscripciones.
+ * Lo que hace falta para mostrar un pago: los lugares, el nombre de cada forma de pago, la observación de cada concepto
+ * y suscripción (f:id, s:id), de qué resumen sale cada suscripción extraída y, por resumen de tarjeta
+ * (tarjeta|vencimiento), cuánto de él ya está pagado en sus suscripciones.
  */
-type Catalogos = { lugares: Lugar[]; formas: Map<number, string>; extraidos: Map<number, Extraido>; enSuscripciones: Map<string, number> };
+type Catalogos = { lugares: Lugar[]; formas: Map<number, string>; observaciones: Map<string, string>; extraidos: Map<number, Extraido>; enSuscripciones: Map<string, number> };
 
 const claveResumen = (tarjetaId: number, vence: string | null) => `${tarjetaId}|${vence}`;
 
 async function catalogos(): Promise<Catalogos> {
-  const [lugares, formas, resumenes, tarjetas, extraidas] = await Promise.all([
+  const [lugares, formas, fijos, suscripciones, resumenes, tarjetas, extraidas] = await Promise.all([
     db.select().from(pagoLugar).orderBy(asc(pagoLugar.orden), asc(pagoLugar.id)),
     db.select().from(pagoForma),
+    db.select({ id: pagoFijo.id, datosCifrados: pagoFijo.datosCifrados }).from(pagoFijo),
+    db.select({ id: suscripcion.id, observacion: suscripcion.observacion }).from(suscripcion),
     db.select({ id: tarjetaResumen.id, tarjetaId: tarjetaResumen.tarjetaId, cierre: tarjetaResumen.cierre, vencimiento: tarjetaResumen.vencimiento }).from(tarjetaResumen),
     db.select({ id: tarjeta.id, nombre: tarjeta.nombre, ultimos4: tarjeta.ultimos4 }).from(tarjeta),
     db.select({ extraidoDe: pagoMes.extraidoDe, moneda: pagoMes.moneda, datosCifrados: pagoMes.datosCifrados }).from(pagoMes).where(isNotNull(pagoMes.extraidoDe)),
@@ -452,7 +455,8 @@ async function catalogos(): Promise<Catalogos> {
     const clave = claveResumen(r.tarjetaId, r.vencimiento);
     enSuscripciones.set(clave, (enSuscripciones.get(clave) ?? 0) + totalPagado(abrirMes(e.datosCifrados).pagos));
   }
-  return { lugares, formas: new Map(formas.map((f) => [f.id, f.nombre])), extraidos, enSuscripciones };
+  const observaciones = new Map([...fijos.map((f) => [`f:${f.id}`, abrirFijo(f.datosCifrados).nota] as const), ...suscripciones.map((x) => [`s:${x.id}`, x.observacion] as const)].filter(([, o]) => o));
+  return { lugares, formas: new Map(formas.map((f) => [f.id, f.nombre])), observaciones, extraidos, enSuscripciones };
 }
 
 /** Lo que le toca a cada lugar: un solo lugar, cada uno con su parte si es repartido, o "General". */
@@ -471,7 +475,7 @@ function partesDe(r: PagoMes, lugares: Lugar[], monto: number, pagado: number): 
   return [{ lugarId: null, lugar: "General", tipo: r.tipo ?? "personal", porcentaje: 100, monto, pagado }];
 }
 
-function aItem(r: PagoMes, { lugares, formas, extraidos, enSuscripciones: yaEnSuscripciones }: Catalogos, hoy: string) {
+function aItem(r: PagoMes, { lugares, formas, observaciones, extraidos, enSuscripciones: yaEnSuscripciones }: Catalogos, hoy: string) {
   const d = abrirMes(r.datosCifrados);
   const total = d.boleta ?? d.esperado;
   const pagadoTotal = totalPagado(d.pagos);
@@ -509,7 +513,9 @@ function aItem(r: PagoMes, { lugares, formas, extraidos, enSuscripciones: yaEnSu
     forma: r.formaId ? (formas.get(r.formaId) ?? null) : null,
     pagadoEn: r.pagadoEn,
     cuenta: d.cuenta,
+    /** La observación de este pago y la del concepto o la suscripción (la de todos los meses). */
     nota: d.nota,
+    notaConcepto: observaciones.get(r.fijoId ? `f:${r.fijoId}` : `s:${r.suscripcionId}`) ?? "",
     origen: r.fijoId ? "fijo" : r.suscripcionId ? "suscripcion" : r.tarjetaId ? "tarjeta" : "suelto",
     fijoId: r.fijoId,
     suscripcionId: r.suscripcionId,

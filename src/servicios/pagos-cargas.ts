@@ -118,8 +118,9 @@ export type FijoPropuesto = EntradaFijo & {
 /**
  * Un monto de un mes (el mes al que corresponde): al pago de un concepto que ya tenés (fijoId), de uno nuevo de la misma
  * carga (ref) o a un pago puntual (itemId). pagadoCon: ya está pagado con esa forma, el día fechaPago (de entrada, hoy).
+ * nota: la observación de ese pago de ese mes (sin nota, queda la que tenía).
  */
-export type MontoPropuesto = ({ fijoId: number } | { ref: string } | { itemId: number }) & { mes: string; monto: number; pagadoCon?: number; fechaPago?: string };
+export type MontoPropuesto = ({ fijoId: number } | { ref: string } | { itemId: number }) & { mes: string; monto: number; pagadoCon?: number; fechaPago?: string; nota?: string };
 /** Un pago de una sola vez, de un lugar (también uno nuevo) o general. pagadoCon: ya está pagado, el día de la fecha. */
 export type SueltoPropuesto = Pick<FijoPropuesto, "lugarId" | "tipo" | "lugarNuevo"> & {
   alcance: "lugar" | "general";
@@ -282,7 +283,13 @@ export async function aplicarCarga(c: CargaPropuesta, cargaId?: number) {
       if ((d.fila.fijoId && nuevos.has(d.fila.fijoId)) || r.meses.some((m) => m.antes.id === d.fila.id)) continue;
       r.meses.push({ antes: guardar(d.fila), ...(d.pagadoCon && d.fila.estado !== "pagado" ? { pagadoCon: d.pagadoCon } : {}) });
     }
-    for (const d of destinos) if (d.monto !== montoDe(d.fila.datosCifrados)) await actualizarPagoDelMes(d.fila.id, { monto: d.monto });
+    for (const d of destinos) {
+      const cambios = {
+        ...(d.monto !== montoDe(d.fila.datosCifrados) ? { monto: d.monto } : {}),
+        ...(d.nota !== undefined && d.nota.trim() !== abrirMes(d.fila.datosCifrados).nota ? { nota: d.nota } : {}),
+      };
+      if (Object.keys(cambios).length) await actualizarPagoDelMes(d.fila.id, cambios);
+    }
     // Lo que ya está pagado (por la contadora, por ejemplo) queda pagado con esa forma, en esa fecha.
     for (const d of destinos) if (d.pagadoCon && d.fila.estado !== "pagado") await registrarPago(d.fila.id, { formaId: d.pagadoCon, ...(d.fechaPago ? { fecha: d.fechaPago } : {}) });
 
