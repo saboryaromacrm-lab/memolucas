@@ -186,11 +186,25 @@ export function Bloc({ comoApp = false }: { comoApp?: boolean }) {
     if (p) setActiva({ id: p.id });
     return p;
   };
-  const cerrar = (p: Pestana) =>
-    accion(async () => {
+  /**
+   * Cerrar (va a la papelera): si era la abierta, pasa a la de la derecha (o a la de la izquierda si era la última), como
+   * en el navegador. El aviso tiene «Deshacer», que la trae de vuelta.
+   */
+  const cerrar = async (p: Pestana) => {
+    const k = pestanas.findIndex((x) => x.id === p.id);
+    const vecina = pestanas[k + 1] ?? pestanas[k - 1];
+    const ok = await accion(async () => {
       await guardar(p.id);
       await del(`/api/bloc/${p.id}`);
-    }, `«${p.titulo}» fue a la papelera`);
+      return true;
+    });
+    if (!ok) return;
+    if (p.id === actual?.id && vecina) setActiva({ id: vecina.id });
+    avisar(`«${p.titulo}» fue a la papelera`, "ok", {
+      texto: "Deshacer",
+      onClick: () => void accion(() => post(`/api/bloc/${p.id}/restaurar`)).then((r) => r !== undefined && setActiva({ id: p.id })),
+    });
+  };
   /** En la compu la ventanita se abre en el mismo toque (el navegador no deja abrirla después). */
   const fijar = async (p: Pestana, fijada: boolean) => {
     if (fijada && conVentana) await flotante.abrir().catch(() => avisar("No se pudo abrir la ventanita: tocá «En pantalla» para abrirla.", "error"));
@@ -349,23 +363,28 @@ export function Bloc({ comoApp = false }: { comoApp?: boolean }) {
             <div className="min-w-0">
               <Deslizable className="gap-1">
                 {pestanas.map((p) => (
-                  <button
+                  // Clic con la rueda: la cierra, como en el navegador.
+                  <div
                     key={p.id}
                     draggable
                     onDragStart={() => setArrastrando(p.id)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={() => arrastrando !== null && arrastrando !== p.id && mover(arrastrando, pestanas.findIndex((x) => x.id === p.id))}
                     onDragEnd={() => setArrastrando(null)}
-                    onClick={() => elegir(p.id)}
-                    onDoubleClick={() => setRenombrar(p)}
-                    title={p.titulo}
-                    className={`flex h-10 max-w-48 shrink-0 items-center gap-1.5 rounded-t-lg border border-b-0 px-3 text-sm font-medium ${
+                    onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+                    onAuxClick={(e) => e.button === 1 && void cerrar(p)}
+                    className={`flex h-10 max-w-52 shrink-0 items-center rounded-t-lg border border-b-0 text-sm font-medium ${
                       p.id === actual.id ? "border-slate-200 bg-white text-slate-900" : "border-transparent text-slate-500 hover:bg-white/70"
                     } ${arrastrando === p.id ? "opacity-50" : ""}`}
                   >
-                    <span className="truncate">{p.titulo}</span>
-                    {sucias.current.has(p.id) && <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-label="Sin guardar" />}
-                  </button>
+                    <button onClick={() => elegir(p.id)} onDoubleClick={() => setRenombrar(p)} title={p.titulo} className="flex h-full min-w-0 items-center gap-1.5 pl-3 pr-1">
+                      <span className="truncate">{p.titulo}</span>
+                      {sucias.current.has(p.id) && <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-label="Sin guardar" />}
+                    </button>
+                    <button onClick={() => void cerrar(p)} aria-label={`Cerrar «${p.titulo}»`} title="Cerrar (va a la papelera)" className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-200 hover:text-slate-700">
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
                 ))}
               </Deslizable>
             </div>
