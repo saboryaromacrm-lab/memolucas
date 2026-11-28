@@ -112,10 +112,11 @@ const LIMITE_IA = Math.ceil(ARCHIVO_IA_MAX_BYTES * 1.4) + 64 * 1024;
 
 const mesDe = (query: unknown) => z.object({ periodo: Periodo.optional() }).parse(query).periodo ?? periodoDe(hoyIso());
 /** Por el mes al que corresponde cada pago (el gasto, de entrada) o por el mes en que se paga. */
-const porDe = (query: unknown) => z.object({ por: z.enum(["corresponde", "pago"]).default("corresponde") }).parse(query).por;
+const porDe = (query: unknown, deEntrada: "corresponde" | "pago" = "corresponde") => z.object({ por: z.enum(["corresponde", "pago"]).default(deEntrada) }).parse(query).por;
 
 export const rutasPagos: FastifyPluginAsync = async (app) => {
-  app.get("/pagos/mes", async (req) => verMes(mesDe(req.query)));
+  /** De entrada, lo que se paga en el mes (así lo piden el asistente y los mensajes); con ?por=corresponde, lo del mes. */
+  app.get("/pagos/mes", async (req) => verMes(mesDe(req.query), porDe(req.query, "pago")));
   app.get("/pagos/resumen", async (req) => resumenPagos(mesDe(req.query), porDe(req.query)));
 
   app.get("/pagos/exportar", async (req, reply) => {

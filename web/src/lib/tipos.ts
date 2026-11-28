@@ -326,6 +326,8 @@ export type ItemPago = {
 
 export type MesPagos = {
   periodo: string;
+  /** Lo que corresponde al mes o lo que se paga en el mes. */
+  por: PorMes;
   nombre: string;
   items: ItemPago[];
   totales: { total: Totales; pagado: Totales; falta: Totales; cantidad: number; pendientes: number; vencidos: number };
