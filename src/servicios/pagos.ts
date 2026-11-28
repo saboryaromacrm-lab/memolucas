@@ -9,6 +9,7 @@ import {
   pagoMes,
   suscripcion,
   tarjeta,
+  tarjetaResumen,
   type AlcancePago,
   type FrecuenciaPago,
   type PagoMes,
@@ -23,7 +24,7 @@ import { normalizar, plata } from "../lib/textos.js";
 import { almacenCifrado, comoWebp } from "./archivos-cifrados.js";
 import { actualizarConfig, obtenerConfig } from "./configuracion.js";
 import { asegurarCategoria } from "./pagos-categorias.js";
-import { formaActiva, formaDeTarjeta } from "./pagos-formas.js";
+import { formaActiva, formaDeTarjeta, nombreDeTarjeta } from "./pagos-formas.js";
 import {
   aCsv,
   alertasDelMes,
@@ -50,7 +51,7 @@ import { marcarPago } from "./tarjetas.js";
 // veces; se suman los pagos sueltos.
 
 type DatosFijo = { nombre: string; monto: number; cuenta: string; nota: string };
-type DatosMes = { nombre: string; esperado: number; boleta: number | null; pagos: ParteDePago[]; cuenta: string; nota: string };
+export type DatosMes = { nombre: string; esperado: number; boleta: number | null; pagos: ParteDePago[]; cuenta: string; nota: string };
 
 const ILEGIBLE = "(no se pudo descifrar)";
 export const abrirFijo = (c: string) => abrir<DatosFijo>(c, { nombre: ILEGIBLE, monto: 0, cuenta: "", nota: "" });
@@ -94,11 +95,12 @@ export async function actualizarLugar(id: number, d: { nombre?: string; tipo?: T
 
 export async function borrarLugar(id: number) {
   const enReparto = sql`@> ${JSON.stringify([{ lugarId: id }])}::jsonb`;
-  const [[{ fijos }], [{ pagos }]] = await Promise.all([
+  const [[{ fijos }], [{ pagos }], [{ suscripciones }]] = await Promise.all([
     db.select({ fijos: count() }).from(pagoFijo).where(or(eq(pagoFijo.lugarId, id), sql`${pagoFijo.reparto} ${enReparto}`)),
     db.select({ pagos: count() }).from(pagoMes).where(or(eq(pagoMes.lugarId, id), sql`${pagoMes.reparto} ${enReparto}`)),
+    db.select({ suscripciones: count() }).from(suscripcion).where(or(eq(suscripcion.lugarId, id), sql`${suscripcion.reparto} ${enReparto}`)),
   ]);
-  if (fijos || pagos) throw new ErrorUsuario("Ese lugar tiene pagos cargados: pasalos a otro lugar o borralos antes.");
+  if (fijos || pagos || suscripciones) throw new ErrorUsuario("Ese lugar tiene pagos cargados: pasalos a otro lugar o borralos antes.");
   await db.delete(pagoLugar).where(eq(pagoLugar.id, id));
   avisar();
 }
@@ -141,6 +143,15 @@ export function alcanceValido(a: Alcance): Alcance {
   }
   return { alcance: "general", lugarId: null, tipo: a.tipo ?? "personal", reparto: null };
 }
+
+/** Dónde va en Pagos una suscripción: su lugar, su reparto o general (de negocio o personal), y su categoría. */
+export const dondeVaDe = (s: Pick<Suscripcion, "alcance" | "lugarId" | "reparto" | "negocio" | "categoria">) => ({
+  alcance: s.alcance,
+  lugarId: s.alcance === "lugar" ? s.lugarId : null,
+  tipo: s.alcance === "general" ? ((s.negocio ? "negocio" : "personal") as TipoLugar) : null,
+  reparto: s.alcance === "repartido" ? s.reparto : null,
+  categoria: s.categoria,
+});
 
 const columnasFijo = (e: EntradaFijo) => ({
   ...alcanceValido(e),
@@ -349,9 +360,7 @@ export async function prepararMes(periodo: string) {
             periodo,
             mesPago: periodo,
             vence,
-            alcance: "general",
-            tipo: s.negocio ? "negocio" : "personal",
-            categoria: "Suscripciones",
+            ...dondeVaDe(s),
             moneda: s.moneda,
             suscripcionId: s.id,
             formaId: (s.tarjetaId ? await formaDeTarjeta(s.tarjetaId) : null) ?? (await ultimaForma(eq(pagoMes.suscripcionId, s.id))),
@@ -360,11 +369,6 @@ export async function prepararMes(periodo: string) {
             datosCifrados: sellar({ nombre: s.nombre, esperado: s.monto, boleta: null, pagos: renovada ? [{ monto: s.monto, fecha: vence }] : [], cuenta: "", nota: "" } satisfies DatosMes),
           })
           .onConflictDoNothing();
-      } else if (ya.tipo !== (s.negocio ? "negocio" : "personal")) {
-        await db
-          .update(pagoMes)
-          .set({ tipo: s.negocio ? "negocio" : "personal" })
-          .where(eq(pagoMes.id, ya.id));
       }
       if (ya && renovada && ya.estado === "pendiente") {
         const d = abrirMes(ya.datosCifrados);
@@ -396,7 +400,7 @@ export async function prepararMes(periodo: string) {
           formaId: await ultimaForma(eq(pagoMes.tarjetaId, t.id)),
           estado: pagos.length ? estadoDe(saldos.saldo, pagos) : "pendiente",
           pagadoEn: pagos.length ? hoy : null,
-          datosCifrados: sellar({ nombre: `${t.nombre}${t.ultimos4 ? ` ···${t.ultimos4}` : ""}`, esperado: saldos.saldo, boleta: null, pagos, cuenta: "", nota: "" } satisfies DatosMes),
+          datosCifrados: sellar({ nombre: nombreDeTarjeta(t), esperado: saldos.saldo, boleta: null, pagos, cuenta: "", nota: "" } satisfies DatosMes),
         })
         .onConflictDoNothing();
     } else {
@@ -417,12 +421,38 @@ export async function prepararMes(periodo: string) {
 
 export type ItemPago = ReturnType<typeof aItem>;
 type Lugar = typeof pagoLugar.$inferSelect;
-/** Lo que hace falta para mostrar un pago: los lugares y el nombre de cada forma de pago. */
-type Catalogos = { lugares: Lugar[]; formas: Map<number, string> };
+/** Una suscripción pagada con la tarjeta: de qué resumen se sacó. */
+export type Extraido = { tarjetaId: number; tarjeta: string; cierre: string };
+/**
+ * Lo que hace falta para mostrar un pago: los lugares, el nombre de cada forma de pago, de qué resumen sale cada
+ * suscripción extraída y, por resumen de tarjeta (tarjeta|vencimiento), cuánto de él ya está pagado en sus suscripciones.
+ */
+type Catalogos = { lugares: Lugar[]; formas: Map<number, string>; extraidos: Map<number, Extraido>; enSuscripciones: Map<string, number> };
+
+const claveResumen = (tarjetaId: number, vence: string | null) => `${tarjetaId}|${vence}`;
 
 async function catalogos(): Promise<Catalogos> {
-  const [lugares, formas] = await Promise.all([db.select().from(pagoLugar).orderBy(asc(pagoLugar.orden), asc(pagoLugar.id)), db.select().from(pagoForma)]);
-  return { lugares, formas: new Map(formas.map((f) => [f.id, f.nombre])) };
+  const [lugares, formas, resumenes, tarjetas, extraidas] = await Promise.all([
+    db.select().from(pagoLugar).orderBy(asc(pagoLugar.orden), asc(pagoLugar.id)),
+    db.select().from(pagoForma),
+    db.select({ id: tarjetaResumen.id, tarjetaId: tarjetaResumen.tarjetaId, cierre: tarjetaResumen.cierre, vencimiento: tarjetaResumen.vencimiento }).from(tarjetaResumen),
+    db.select({ id: tarjeta.id, nombre: tarjeta.nombre, ultimos4: tarjeta.ultimos4 }).from(tarjeta),
+    db.select({ extraidoDe: pagoMes.extraidoDe, moneda: pagoMes.moneda, datosCifrados: pagoMes.datosCifrados }).from(pagoMes).where(isNotNull(pagoMes.extraidoDe)),
+  ]);
+  const extraidos = new Map<number, Extraido>();
+  for (const r of resumenes) {
+    const t = tarjetas.find((x) => x.id === r.tarjetaId);
+    if (t) extraidos.set(r.id, { tarjetaId: t.id, tarjeta: nombreDeTarjeta(t), cierre: r.cierre });
+  }
+  // El saldo del resumen es en pesos: suman las suscripciones en pesos que se pagaron con él.
+  const enSuscripciones = new Map<string, number>();
+  for (const e of extraidas) {
+    const r = resumenes.find((x) => x.id === e.extraidoDe);
+    if (!r || e.moneda !== "ARS") continue;
+    const clave = claveResumen(r.tarjetaId, r.vencimiento);
+    enSuscripciones.set(clave, (enSuscripciones.get(clave) ?? 0) + totalPagado(abrirMes(e.datosCifrados).pagos));
+  }
+  return { lugares, formas: new Map(formas.map((f) => [f.id, f.nombre])), extraidos, enSuscripciones };
 }
 
 /** Lo que le toca a cada lugar: un solo lugar, cada uno con su parte si es repartido, o "General". */
@@ -441,10 +471,15 @@ function partesDe(r: PagoMes, lugares: Lugar[], monto: number, pagado: number): 
   return [{ lugarId: null, lugar: "General", tipo: r.tipo ?? "personal", porcentaje: 100, monto, pagado }];
 }
 
-function aItem(r: PagoMes, { lugares, formas }: Catalogos, hoy: string) {
+function aItem(r: PagoMes, { lugares, formas, extraidos, enSuscripciones: yaEnSuscripciones }: Catalogos, hoy: string) {
   const d = abrirMes(r.datosCifrados);
-  const monto = d.boleta ?? d.esperado;
-  const pagado = totalPagado(d.pagos);
+  const total = d.boleta ?? d.esperado;
+  const pagadoTotal = totalPagado(d.pagos);
+  // El resumen de una tarjeta cuenta sin las suscripciones que ya están pagadas en Pagos (si no, cuentan dos veces):
+  // lo que se le pagó cubre primero esas suscripciones.
+  const enSuscripciones = r.tarjetaId ? (yaEnSuscripciones.get(claveResumen(r.tarjetaId, r.vence)) ?? 0) : 0;
+  const monto = Math.max(0, total - enSuscripciones);
+  const pagado = Math.max(0, pagadoTotal - enSuscripciones);
   const partes = partesDe(r, lugares, monto, pagado);
   const repartido = partes.length > 1;
   return {
@@ -477,6 +512,11 @@ function aItem(r: PagoMes, { lugares, formas }: Catalogos, hoy: string) {
     nota: d.nota,
     origen: r.fijoId ? "fijo" : r.suscripcionId ? "suscripcion" : r.tarjetaId ? "tarjeta" : "suelto",
     fijoId: r.fijoId,
+    suscripcionId: r.suscripcionId,
+    /** Suscripción pagada con la tarjeta: de qué resumen se sacó. */
+    extraido: r.extraidoDe ? (extraidos.get(r.extraidoDe) ?? null) : null,
+    /** Resumen de una tarjeta: el total a pagar, lo que se le pagó y cuánto de eso ya está en Suscripciones (monto y pagado no lo cuentan). */
+    resumen: r.tarjetaId ? { total, pagado: pagadoTotal, enSuscripciones } : null,
     comprobante: r.comprobante ? (r.comprobanteMime ?? "image/webp") : null,
   };
 }
@@ -623,7 +663,7 @@ export async function desmarcarPago(id: number) {
   const r = await obtener(id);
   await db
     .update(pagoMes)
-    .set({ estado: "pendiente", pagadoEn: null, datosCifrados: sellar({ ...abrirMes(r.datosCifrados), pagos: [] }), actualizadoEn: new Date() })
+    .set({ estado: "pendiente", pagadoEn: null, extraidoDe: null, datosCifrados: sellar({ ...abrirMes(r.datosCifrados), pagos: [] }), actualizadoEn: new Date() })
     .where(eq(pagoMes.id, id));
   avisar();
 }
@@ -786,14 +826,16 @@ export async function resumenPagos(periodo: string, por: PorMes = "corresponde")
     porLugar: agrupar(porPartes(lista, (p) => p.lugar)),
     porCategoria: agrupar(lista.map((i) => ({ nombre: i.categoria, moneda: i.moneda, monto: i.monto, pagado: i.pagado }))),
     porTipo: agrupar(porPartes(lista, (p) => (p.tipo === "negocio" ? "Negocio" : "Personal"))),
-    // Solo lo pagado, cada parte con lo que se pagó (una parte la contadora y otra vos, por ejemplo).
+    // Solo lo pagado, cada parte con lo que se pagó (una parte la contadora y otra vos, por ejemplo). Del resumen de una
+    // tarjeta, sin lo que ya está en sus suscripciones.
     porForma: agrupar(
-      lista.flatMap((i) =>
-        i.pagos.map((p) => {
+      lista.flatMap((i) => {
+        const cuenta = i.resumen?.pagado ? i.pagado / i.resumen.pagado : 1;
+        return i.pagos.map((p) => {
           const formaId = p.formaId ?? i.formaId;
-          return { nombre: (formaId && cat.formas.get(formaId)) || "Sin forma de pago", moneda: i.moneda, monto: p.monto, pagado: p.monto };
-        }),
-      ),
+          return { nombre: (formaId && cat.formas.get(formaId)) || "Sin forma de pago", moneda: i.moneda, monto: p.monto * cuenta, pagado: p.monto * cuenta };
+        });
+      }),
     ),
   });
   return {

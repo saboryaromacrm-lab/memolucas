@@ -1,12 +1,13 @@
-import { useState, type ReactNode } from "react";
-import { CreditCard, FileText, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useLocation } from "react-router";
+import { ArrowRightLeft, CreditCard, FileText, Pencil, Plus, Trash2 } from "lucide-react";
 import { Ayuda, Boton, Cargando, Encabezado, MenuAcciones, Modal, useAccion, Vacio } from "../componentes/ui";
 import { del, post, put } from "../lib/api";
 import { aCampo, aNumero, pct, plata } from "../lib/numeros";
 import { useRecordado } from "../lib/recordado";
 import { ahora } from "../lib/fechas";
 import type { CuotaTarjeta, LineaResumen, Tarjeta } from "../lib/tipos";
-import { ImportarResumen } from "./ImportarResumen";
+import { ImportarResumen, PasarSuscripciones } from "./ImportarResumen";
 import { colorVencimiento, diasParaVencer, textoDias } from "../lib/vencimientos";
 import { useDatos } from "../lib/vivo";
 
@@ -18,6 +19,12 @@ export function Tarjetas() {
   const [elegida, setElegida] = useRecordado("tarjetas-elegida", { id: 0 });
   const [editando, setEditando] = useState<Tarjeta | "nueva" | null>(null);
   const [importando, setImportando] = useState(false);
+  // Desde Pagos («Extraído de Tarjetas»): /tarjetas#tarjeta-3 abre esa tarjeta.
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = Number(/^#tarjeta-(\d+)$/.exec(hash)?.[1]);
+    if (id) setElegida({ id });
+  }, [hash]); // eslint-disable-line react-hooks/exhaustive-deps
   const tarjetas = datos?.tarjetas ?? [];
   const t = tarjetas.find((x) => x.id === elegida.id) ?? tarjetas[0];
 
@@ -100,6 +107,7 @@ function Cifra({ titulo, valor, detalle }: { titulo: string; valor: ReactNode; d
 
 function DetalleTarjeta({ t, diasAviso }: { t: Tarjeta; diasAviso: number }) {
   const [verProyeccion, setVerProyeccion] = useState(false);
+  const [pasando, setPasando] = useState(false);
   const [cuota, setCuota] = useState<CuotaTarjeta | "nueva" | null>(null);
   const accion = useAccion();
   const dias = t.vencimiento ? diasParaVencer(t.vencimiento) : null;
@@ -114,7 +122,13 @@ function DetalleTarjeta({ t, diasAviso }: { t: Tarjeta; diasAviso: number }) {
           {t.ultimoResumen
             ? `Último resumen: cierre ${fecha(t.ultimoResumen.cierre)} · vence ${fecha(t.ultimoResumen.vencimiento)} · ${t.cantidadResumenes} ${t.cantidadResumenes === 1 ? "resumen" : "resúmenes"} en el historial.`
             : "Todavía no hay resúmenes importados: los datos son los que cargaste a mano."}
+          {t.cantidadResumenes > 0 && (
+            <button className="ml-2 inline-flex items-center gap-1 font-medium text-marca-oscuro hover:underline" onClick={() => setPasando(true)}>
+              <ArrowRightLeft className="size-3.5" /> Pasar suscripciones a Pagos
+            </button>
+          )}
         </p>
+        {pasando && <PasarSuscripciones tarjetaId={t.id} onCerrar={() => setPasando(false)} />}
         <Ayuda titulo="¿Cómo se actualiza?">
           <p>
             Con <b className="font-medium text-slate-600">Importar resumen</b> elegís el PDF del banco (se lee en tu navegador) o pegás el texto: la IA lo ordena, lo revisás y al guardar se actualizan todos los datos de la tarjeta (saldo, pago mínimo, límites, disponibles, fechas), las cuotas y los consumos. Reimportar el mismo resumen no duplica nada.

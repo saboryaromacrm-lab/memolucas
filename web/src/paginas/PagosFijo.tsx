@@ -4,7 +4,7 @@ import { Boton, Interruptor, Modal, useAccion } from "../componentes/ui";
 import { post, put } from "../lib/api";
 import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diasDelMes, FRECUENCIAS_PAGO, nombreMes, periodoActual, soloMes, sumarMeses } from "../lib/pagos";
-import type { AlcancePago, CategoriaPago, ConfigPagos, FijoPago, FijoPropuesto, FrecuenciaPago, LugarPago, Moneda, TipoLugar } from "../lib/tipos";
+import type { AlcanceDe, AlcancePago, CategoriaPago, ConfigPagos, FijoPago, FijoPropuesto, FrecuenciaPago, LugarPago, Moneda, TipoLugar } from "../lib/tipos";
 
 /** Elegido en «Un lugar»: un lugar nuevo (se crea al guardar). */
 const NUEVO = "nuevo";
@@ -26,6 +26,147 @@ export function ElegirCategoria({ categorias, valor, onCambio }: { categorias: C
         <option value={NUEVA}>+ Nueva categoría…</option>
       </select>
       {nueva && <input className="campo mt-2" autoFocus placeholder="Nombre de la categoría nueva" value={valor} onChange={(e) => onCambio(e.target.value)} aria-label="Nombre de la categoría nueva" />}
+    </>
+  );
+}
+
+/** «A qué corresponde» mientras se edita. lugarId: el id elegido, o NUEVO (un lugar nuevo, se crea al guardar). */
+export type EstadoAlcance = {
+  alcance: AlcancePago;
+  lugarId: string;
+  lugarNuevo: { nombre: string; tipo: TipoLugar };
+  tipoGeneral: TipoLugar;
+  /** Entre qué lugares se reparte: lugarId → porcentaje escrito (solo con porcentajes). */
+  reparto: Record<number, string>;
+  conPorcentajes: boolean;
+};
+
+/** Para empezar a editar: lo que tenía, o el alcance y el lugar de entrada. */
+export function estadoAlcance(base: AlcanceDe | null, alcance: AlcancePago, lugarId: string, lugarNuevo: { nombre: string; tipo: TipoLugar } = { nombre: "", tipo: "negocio" }): EstadoAlcance {
+  return {
+    alcance: base?.alcance ?? alcance,
+    lugarId,
+    lugarNuevo,
+    tipoGeneral: base?.tipo ?? "personal",
+    reparto: Object.fromEntries((base?.reparto ?? []).map((r) => [r.lugarId, r.porcentaje === null ? "" : aCampo(r.porcentaje)])),
+    conPorcentajes: !!base?.reparto?.length && base.reparto.every((r) => r.porcentaje !== null),
+  };
+}
+
+/** Lo elegido, listo para guardar: si es válido, el alcance y el lugar nuevo a crear (si se eligió uno). */
+export function armarAlcance(e: EstadoAlcance) {
+  const elegidos = Object.keys(e.reparto).map(Number);
+  const suma = elegidos.reduce((s, id) => s + (aNumero(e.reparto[id]) ?? 0), 0);
+  const repartoValido = elegidos.length >= 2 && (!e.conPorcentajes || Math.abs(suma - 100) < 0.01);
+  const conLugarNuevo = e.alcance === "lugar" && e.lugarId === NUEVO;
+  const alcance: AlcanceDe = {
+    alcance: e.alcance,
+    lugarId: e.alcance === "lugar" && !conLugarNuevo && e.lugarId ? Number(e.lugarId) : null,
+    tipo: e.alcance === "general" ? e.tipoGeneral : null,
+    reparto: e.alcance === "repartido" ? elegidos.map((id) => ({ lugarId: id, porcentaje: e.conPorcentajes ? (aNumero(e.reparto[id]) ?? 0) : null })) : null,
+  };
+  return {
+    valido: e.alcance === "lugar" ? !!e.lugarId && (!conLugarNuevo || !!e.lugarNuevo.nombre.trim()) : e.alcance === "repartido" ? repartoValido : true,
+    elegidos,
+    suma,
+    repartoValido,
+    alcance,
+    lugarNuevo: conLugarNuevo ? { nombre: e.lugarNuevo.nombre.trim(), tipo: e.lugarNuevo.tipo } : undefined,
+  };
+}
+
+/** Un lugar, repartido entre lugares o general (de negocio o personal). conLugarNuevo: deja crear un lugar al guardar. */
+export function ElegirAlcance({ e, onCambio, config, conLugarNuevo, monto, moneda }: { e: EstadoAlcance; onCambio: (e: EstadoAlcance) => void; config: Pick<ConfigPagos, "lugares">; conLugarNuevo?: boolean; monto: number; moneda: Moneda }) {
+  const { elegidos, suma, repartoValido } = armarAlcance(e);
+  const cambiar = (c: Partial<EstadoAlcance>) => onCambio({ ...e, ...c });
+  const alternar = (id: number) => cambiar({ reparto: id in e.reparto ? Object.fromEntries(Object.entries(e.reparto).filter(([k]) => Number(k) !== id)) : { ...e.reparto, [id]: "" } });
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+        {(
+          [
+            ["lugar", "Un lugar"],
+            ["repartido", "Repartido"],
+            ["general", "General"],
+          ] as const
+        ).map(([a, texto]) => (
+          <button
+            key={a}
+            type="button"
+            // Un lugar sin elegir toma el primero.
+            onClick={() => cambiar({ alcance: a, ...(a === "lugar" && !e.lugarId ? { lugarId: String(config.lugares[0]?.id ?? "") } : {}) })}
+            className={`min-h-9 rounded-md text-sm font-medium ${e.alcance === a ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+          >
+            {texto}
+          </button>
+        ))}
+      </div>
+      {e.alcance === "lugar" && (
+        <>
+          <select className="campo mt-2" value={e.lugarId} onChange={(x) => cambiar({ lugarId: x.target.value })} aria-label="Lugar">
+            {config.lugares.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.nombre}
+              </option>
+            ))}
+            {conLugarNuevo && <option value={NUEVO}>+ Lugar nuevo…</option>}
+          </select>
+          {e.lugarId === NUEVO && (
+            <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
+              <input className="campo" placeholder="Nombre del lugar nuevo" value={e.lugarNuevo.nombre} onChange={(x) => cambiar({ lugarNuevo: { ...e.lugarNuevo, nombre: x.target.value } })} aria-label="Nombre del lugar nuevo" />
+              <select className="campo w-auto" value={e.lugarNuevo.tipo} onChange={(x) => cambiar({ lugarNuevo: { ...e.lugarNuevo, tipo: x.target.value as TipoLugar } })} aria-label="Tipo del lugar nuevo">
+                <option value="negocio">Negocio</option>
+                <option value="personal">Personal</option>
+              </select>
+            </div>
+          )}
+        </>
+      )}
+      {e.alcance === "general" && (
+        <div className="mt-2">
+          <p className="mb-1.5 text-xs text-slate-500">Sin lugar físico (la tarjeta, la cuota del auto, el celular…). Igual cuenta como negocio o personal.</p>
+          <select className="campo" value={e.tipoGeneral} onChange={(x) => cambiar({ tipoGeneral: x.target.value as TipoLugar })} aria-label="De negocio o personal">
+            <option value="personal">Personal</option>
+            <option value="negocio">Del negocio</option>
+          </select>
+        </div>
+      )}
+      {e.alcance === "repartido" && (
+        <div className="mt-2 space-y-2">
+          <p className="text-xs text-slate-500">Se paga una vez, y cada lugar suma su parte en el resumen (el contador, el abogado…).</p>
+          <div className="flex flex-wrap gap-2">
+            <Boton chico type="button" onClick={() => cambiar({ reparto: Object.fromEntries(config.lugares.filter((l) => l.tipo === "negocio").map((l) => [l.id, e.reparto[l.id] ?? ""])) })}>
+              Todos los negocios
+            </Boton>
+            <label className="flex items-center gap-1.5 text-xs text-slate-600">
+              <input type="checkbox" className="size-4 accent-marca-oscuro" checked={e.conPorcentajes} onChange={(x) => cambiar({ conPorcentajes: x.target.checked })} />
+              Con porcentajes (si no, partes iguales)
+            </label>
+          </div>
+          <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+            {config.lugares.map((l) => (
+              <li key={l.id} className="flex items-center gap-2 px-3 py-1.5">
+                <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" className="size-4 accent-marca-oscuro" checked={l.id in e.reparto} onChange={() => alternar(l.id)} />
+                  {l.nombre}
+                </label>
+                {e.conPorcentajes && l.id in e.reparto && (
+                  <span className="flex items-center gap-1 text-sm text-slate-500">
+                    <input className="campo w-20 py-1 text-right" inputMode="decimal" value={e.reparto[l.id]} onChange={(x) => cambiar({ reparto: { ...e.reparto, [l.id]: x.target.value } })} aria-label={`Porcentaje de ${l.nombre}`} />%
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className={`text-xs ${repartoValido ? "text-slate-500" : "text-red-600"}`}>
+            {elegidos.length < 2
+              ? "Elegí al menos 2 lugares."
+              : e.conPorcentajes
+                ? `Suma ${Math.round(suma * 100) / 100} %${Math.abs(suma - 100) < 0.01 ? "" : " (tiene que dar 100 %)"}`
+                : `${elegidos.length} lugares en partes iguales${monto ? `: ${plata(monto / elegidos.length, moneda)} cada uno` : ""}.`}
+          </p>
+        </div>
+      )}
     </>
   );
 }
@@ -61,7 +202,6 @@ export function ModalFijo({
 }) {
   const base: FijoPropuesto | FijoPago | null = fijo ?? inicial ?? null;
   const [f, setF] = useState({
-    lugarId: inicial?.lugarNuevo ? NUEVO : String(base?.lugarId ?? lugarInicial ?? config.lugares[0]?.id ?? ""),
     nombre: base?.nombre ?? "",
     categoria: base?.categoria ?? config.categorias[0]?.nombre ?? "Otros",
     monto: aCampo(base?.monto ?? 0, true),
@@ -77,28 +217,16 @@ export function ModalFijo({
     aviso: base?.avisoDias === null || base?.avisoDias === undefined ? "" : String(base.avisoDias),
     nota: base?.nota ?? "",
   });
-  const [lugarNuevo, setLugarNuevo] = useState<{ nombre: string; tipo: TipoLugar }>(inicial?.lugarNuevo ?? { nombre: "", tipo: "negocio" });
   const [formaId, setFormaId] = useState<number | null>(base?.formaId ?? null);
-  const [alcance, setAlcance] = useState<AlcancePago>(base?.alcance ?? "lugar");
-  const [tipoGeneral, setTipoGeneral] = useState<TipoLugar>(base?.tipo ?? "personal");
-  // Entre qué lugares se reparte: lugarId → porcentaje escrito (solo con porcentajes).
-  const [reparto, setReparto] = useState<Record<number, string>>(() => Object.fromEntries((base?.reparto ?? []).map((r) => [r.lugarId, r.porcentaje === null ? "" : aCampo(r.porcentaje)])));
-  const [conPorcentajes, setConPorcentajes] = useState(!!base?.reparto?.length && base.reparto.every((r) => r.porcentaje !== null));
+  const [donde, setDonde] = useState(() => estadoAlcance(base, "lugar", inicial?.lugarNuevo ? NUEVO : String(base?.lugarId ?? lugarInicial ?? config.lugares[0]?.id ?? ""), inicial?.lugarNuevo));
   const accion = useAccion();
   const campo = (k: keyof typeof f) => ({ value: String(f[k]), onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
   const monto = aNumero(f.monto) ?? 0;
-  const elegidos = Object.keys(reparto).map(Number);
-  const suma = elegidos.reduce((s, id) => s + (aNumero(reparto[id]) ?? 0), 0);
-  const repartoValido = elegidos.length >= 2 && (!conPorcentajes || Math.abs(suma - 100) < 0.01);
-  const valido = f.nombre.trim() && f.categoria.trim() && (!f.conVencimiento || (Number(f.dia) >= 1 && Number(f.dia) <= 31)) && (alcance === "lugar" ? !!f.lugarId && (f.lugarId !== NUEVO || !!lugarNuevo.nombre.trim()) : alcance === "repartido" ? repartoValido : true);
-  const alternar = (id: number) => setReparto((r) => (id in r ? Object.fromEntries(Object.entries(r).filter(([k]) => Number(k) !== id)) : { ...r, [id]: "" }));
-  const conLugarNuevo = alcance === "lugar" && f.lugarId === NUEVO;
+  const armadoDonde = armarAlcance(donde);
+  const valido = f.nombre.trim() && f.categoria.trim() && (!f.conVencimiento || (Number(f.dia) >= 1 && Number(f.dia) <= 31)) && armadoDonde.valido;
   const guardar = async () => {
     const armado: FijoPropuesto = {
-      alcance,
-      lugarId: alcance === "lugar" && !conLugarNuevo ? Number(f.lugarId) : null,
-      tipo: alcance === "general" ? tipoGeneral : null,
-      reparto: alcance === "repartido" ? elegidos.map((id) => ({ lugarId: id, porcentaje: conPorcentajes ? (aNumero(reparto[id]) ?? 0) : null })) : null,
+      ...armadoDonde.alcance,
       nombre: f.nombre,
       categoria: f.categoria,
       monto,
@@ -111,13 +239,13 @@ export function ModalFijo({
       cuenta: f.cuenta,
       avisoDias: f.aviso === "" ? null : Number(f.aviso),
       nota: f.nota,
-      ...(conLugarNuevo ? { lugarNuevo: { nombre: lugarNuevo.nombre.trim(), tipo: lugarNuevo.tipo } } : {}),
+      ...(armadoDonde.lugarNuevo ? { lugarNuevo: armadoDonde.lugarNuevo } : {}),
       ...(inicial?.original ? { original: inicial.original } : {}),
     };
     if (onPropuesta) return (onPropuesta(armado), onCerrar());
     const ok = await accion(async () => {
       // El lugar nuevo se crea primero.
-      const lugarId = conLugarNuevo ? (await post<LugarPago>("/api/pagos/lugares", armado.lugarNuevo)).id : armado.lugarId;
+      const lugarId = armado.lugarNuevo ? (await post<LugarPago>("/api/pagos/lugares", armado.lugarNuevo)).id : armado.lugarId;
       const cuerpo = { ...armado, lugarId, desde: f.desde };
       return fijo ? put(`/api/pagos/fijos/${fijo.id}`, cuerpo) : post("/api/pagos/fijos", cuerpo);
     }, fijo ? "Guardado" : "Pago agregado");
@@ -145,90 +273,7 @@ export function ModalFijo({
         </label>
         <div className="col-span-2">
           <span className="etiqueta">A qué corresponde</span>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-            {(
-              [
-                ["lugar", "Un lugar"],
-                ["repartido", "Repartido"],
-                ["general", "General"],
-              ] as const
-            ).map(([a, texto]) => (
-              <button
-                key={a}
-                type="button"
-                onClick={() => setAlcance(a)}
-                className={`min-h-9 rounded-md text-sm font-medium ${alcance === a ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
-              >
-                {texto}
-              </button>
-            ))}
-          </div>
-          {alcance === "lugar" && (
-            <>
-              <select className="campo mt-2" {...campo("lugarId")} aria-label="Lugar">
-                {config.lugares.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.nombre}
-                  </option>
-                ))}
-                <option value={NUEVO}>+ Lugar nuevo…</option>
-              </select>
-              {conLugarNuevo && (
-                <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
-                  <input className="campo" placeholder="Nombre del lugar nuevo" value={lugarNuevo.nombre} onChange={(e) => setLugarNuevo({ ...lugarNuevo, nombre: e.target.value })} aria-label="Nombre del lugar nuevo" />
-                  <select className="campo w-auto" value={lugarNuevo.tipo} onChange={(e) => setLugarNuevo({ ...lugarNuevo, tipo: e.target.value as TipoLugar })} aria-label="Tipo del lugar nuevo">
-                    <option value="negocio">Negocio</option>
-                    <option value="personal">Personal</option>
-                  </select>
-                </div>
-              )}
-            </>
-          )}
-          {alcance === "general" && (
-            <div className="mt-2">
-              <p className="mb-1.5 text-xs text-slate-500">Sin lugar físico (la tarjeta, la cuota del auto, el celular…). Igual cuenta como negocio o personal.</p>
-              <select className="campo" value={tipoGeneral} onChange={(e) => setTipoGeneral(e.target.value as TipoLugar)} aria-label="De negocio o personal">
-                <option value="personal">Personal</option>
-                <option value="negocio">Del negocio</option>
-              </select>
-            </div>
-          )}
-          {alcance === "repartido" && (
-            <div className="mt-2 space-y-2">
-              <p className="text-xs text-slate-500">Se paga una vez, y cada lugar suma su parte en el resumen (el contador, el abogado…).</p>
-              <div className="flex flex-wrap gap-2">
-                <Boton chico type="button" onClick={() => setReparto(Object.fromEntries(config.lugares.filter((l) => l.tipo === "negocio").map((l) => [l.id, reparto[l.id] ?? ""])))}>
-                  Todos los negocios
-                </Boton>
-                <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                  <input type="checkbox" className="size-4 accent-marca-oscuro" checked={conPorcentajes} onChange={(e) => setConPorcentajes(e.target.checked)} />
-                  Con porcentajes (si no, partes iguales)
-                </label>
-              </div>
-              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                {config.lugares.map((l) => (
-                  <li key={l.id} className="flex items-center gap-2 px-3 py-1.5">
-                    <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
-                      <input type="checkbox" className="size-4 accent-marca-oscuro" checked={l.id in reparto} onChange={() => alternar(l.id)} />
-                      {l.nombre}
-                    </label>
-                    {conPorcentajes && l.id in reparto && (
-                      <span className="flex items-center gap-1 text-sm text-slate-500">
-                        <input className="campo w-20 py-1 text-right" inputMode="decimal" value={reparto[l.id]} onChange={(e) => setReparto({ ...reparto, [l.id]: e.target.value })} aria-label={`Porcentaje de ${l.nombre}`} />%
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <p className={`text-xs ${repartoValido ? "text-slate-500" : "text-red-600"}`}>
-                {elegidos.length < 2
-                  ? "Elegí al menos 2 lugares."
-                  : conPorcentajes
-                    ? `Suma ${Math.round(suma * 100) / 100} %${Math.abs(suma - 100) < 0.01 ? "" : " (tiene que dar 100 %)"}`
-                    : `${elegidos.length} lugares en partes iguales${monto ? `: ${plata(monto / elegidos.length, f.moneda)} cada uno` : ""}.`}
-              </p>
-            </div>
-          )}
+          <ElegirAlcance e={donde} onCambio={setDonde} config={config} conLugarNuevo monto={monto} moneda={f.moneda} />
         </div>
         <div className="col-span-2">
           <span className="etiqueta">Categoría</span>

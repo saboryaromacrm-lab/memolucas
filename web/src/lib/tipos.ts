@@ -207,9 +207,34 @@ export type Suscripcion = {
   /** Con qué tarjeta se paga; sinTarjeta: con otro medio. */
   tarjetaId: number | null;
   sinTarjeta: boolean;
-  /** Es del negocio: en Pagos cuenta como "General · negocio". */
+  /** Si es general, es del negocio: en Pagos cuenta como "General · negocio". */
   negocio: boolean;
+  /** Dónde va en Pagos: un lugar, repartida o general, y su categoría. */
+  alcance: AlcancePago;
+  lugarId: number | null;
+  reparto: RepartoPago | null;
+  categoria: string;
+  /** Cómo figura en el resumen de la tarjeta (si no se parece al nombre). */
+  comoFigura: string;
 };
+/** Dónde va algo en Pagos: un lugar, repartido o general (de negocio o personal). */
+export type AlcanceDe = { alcance: AlcancePago; lugarId: number | null; tipo: TipoLugar | null; reparto: RepartoPago | null };
+/** Una suscripción que figura en el resumen de una tarjeta, para revisar antes de pasarla a Pagos. */
+export type SuscripcionDelResumen = AlcanceDe & {
+  comoFigura: string;
+  monto: number;
+  moneda: "ARS" | "USD";
+  fecha: string | null;
+  /** La tuya que le corresponde; null: una nueva con ese nombre. */
+  suscripcionId: number | null;
+  nombre: string;
+  categoria: string;
+  incluir: boolean;
+  /** Por qué no se va a tocar (la marcaste pagada a mano). */
+  aviso: string | null;
+};
+/** Lo que pasó a Pagos: cuántas y las que no se tocaron. */
+export type PasadasAPagos = { pasadas: number; avisos: string[] };
 /** Con qué tarjeta parece pagarse una suscripción (aparece en sus débitos). */
 export type SugerenciaTarjeta = { tarjetaId: number; tarjeta: string; comoAparece: string };
 
@@ -320,6 +345,11 @@ export type ItemPago = {
   nota: string;
   origen: "fijo" | "suscripcion" | "tarjeta" | "suelto";
   fijoId: number | null;
+  suscripcionId: number | null;
+  /** Suscripción pagada con la tarjeta: de qué resumen se sacó. */
+  extraido: { tarjetaId: number; tarjeta: string; cierre: string } | null;
+  /** Resumen de una tarjeta: el total a pagar, lo que se le pagó y cuánto ya está en Suscripciones (monto y pagado no lo cuentan). */
+  resumen: { total: number; pagado: number; enSuscripciones: number } | null;
   /** Tipo del comprobante (image/webp o application/pdf), o null si no tiene. */
   comprobante: string | null;
 };

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Ban, Check, FileText, Paperclip, Pencil, Plus, RotateCcw, Sparkles, Trash2, Undo2, Wallet } from "lucide-react";
+import { Link } from "react-router";
+import { AlertTriangle, Ban, Check, FileText, MapPin, Paperclip, Pencil, Plus, RotateCcw, Sparkles, Trash2, Undo2, Wallet } from "lucide-react";
 import { ElegirForma } from "../componentes/FormasPago";
 import { SelectorMes, SelectorPor, usePorMes } from "../componentes/SelectorMes";
 import { Boton, Cargando, Deslizable, MenuAcciones, Modal, Vacio, useAccion } from "../componentes/ui";
@@ -7,8 +8,10 @@ import { api, del, post, put } from "../lib/api";
 import { ahora } from "../lib/fechas";
 import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diaMes, nombreMes, plataTotales, soloMes } from "../lib/pagos";
+import { useSuscripciones } from "../lib/suscripciones";
 import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes } from "../lib/tipos";
 import { ElegirCategoria } from "./PagosFijo";
+import { ModalDondeVa } from "./Suscripciones";
 import { useDatos } from "../lib/vivo";
 
 type Filtro = { tipo: "todos" } | { tipo: "negocio" | "personal" } | { tipo: "lugar"; lugar: string };
@@ -36,6 +39,8 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
   /** Marcar pagado o corregir un pago ya hecho. */
   const [pago, setPago] = useState<{ i: ItemPago; corregir: boolean } | null>(null);
   const [editando, setEditando] = useState<ItemPago | null>(null);
+  /** La suscripción a la que se le cambia dónde va. */
+  const [dondeVa, setDondeVa] = useState<number | null>(null);
   const [analizando, setAnalizando] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const comprobante = useRef<HTMLInputElement>(null);
@@ -193,6 +198,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
                       acciones={[
                         (i.estado === "pagado" || i.estado === "parcial") && { texto: "Editar pago (forma, fecha o monto)", icono: <Wallet />, onClick: () => setPago({ i, corregir: true }) },
                         { texto: "Monto, vencimiento o nota del mes", icono: <Pencil />, onClick: () => setEditando(i) },
+                        !!i.suscripcionId && { texto: "Dónde va (lugar y categoría)", icono: <MapPin />, onClick: () => setDondeVa(i.suscripcionId) },
                         { texto: i.comprobante ? "Cambiar el comprobante" : "Adjuntar comprobante", icono: <Paperclip />, onClick: () => (setParaComprobante(i), comprobante.current?.click()) },
                         !!i.comprobante && { texto: "Ver comprobante", icono: <FileText />, onClick: () => void window.open(`/api/pagos/${i.id}/comprobante`, "_blank") },
                         !!i.comprobante && { texto: "Quitar comprobante", icono: <Trash2 />, onClick: () => void accion(() => del(`/api/pagos/${i.id}/comprobante`), "Comprobante quitado") },
@@ -215,6 +221,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
       <input ref={comprobante} type="file" accept="image/*,application/pdf" hidden onChange={(e) => (void subirComprobante(e.target.files?.[0]), (e.target.value = ""))} />
       {pago && config && <ModalPago {...pago} formas={config.formas} onCerrar={() => setPago(null)} />}
       {editando && <ModalDelMes i={editando} onCerrar={() => setEditando(null)} />}
+      {dondeVa !== null && <DondeVaDe id={dondeVa} onCerrar={() => setDondeVa(null)} />}
       {nuevo && config && <ModalSuelto config={config} periodo={periodo} onCerrar={() => setNuevo(false)} />}
     </div>
   );
@@ -229,6 +236,15 @@ function Cifra({ titulo, valor, detalle, color, children }: { titulo: string; va
       {children}
     </div>
   );
+}
+
+/** Lo que falta pagarle: del resumen de una tarjeta, el total (aunque el mes no cuente lo que ya está en Suscripciones). */
+const faltaDe = (i: ItemPago) => (i.resumen ? Math.max(0, i.resumen.total - i.resumen.pagado) : i.falta);
+
+/** La suscripción de un pago, para cambiar dónde va. */
+function DondeVaDe({ id, onCerrar }: { id: number; onCerrar: () => void }) {
+  const s = useSuscripciones().datos?.suscripciones.find((x) => x.id === id);
+  return s ? <ModalDondeVa s={s} onCerrar={onCerrar} /> : null;
 }
 
 /** parte: con el filtro de un lugar, lo que le toca a ese lugar de un pago repartido. */
@@ -252,11 +268,22 @@ function Fila({ i, por, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; 
           {i.comprobante && <Paperclip className="size-3.5 text-slate-400" aria-label="Con comprobante" />}
         </div>
         <div className="truncate text-xs text-slate-500">{[i.categoria, i.cuenta, i.nota].filter(Boolean).join(" · ")}</div>
+        {i.extraido && (
+          <Link to={`/tarjetas#tarjeta-${i.extraido.tarjetaId}`} className="block text-[11px] leading-snug text-slate-400 hover:text-marca-oscuro hover:underline">
+            Extraído de Tarjetas · {i.extraido.tarjeta} · resumen del {diaMes(i.extraido.cierre)}
+          </Link>
+        )}
+        {!!i.resumen?.enSuscripciones && (
+          <div className="text-[11px] leading-snug text-slate-400">
+            <span title={`El total del mes cuenta ${plata(i.monto)}: lo demás ya está en sus suscripciones.`}>{plata(i.resumen.enSuscripciones)} ya está en Suscripciones</span>
+          </div>
+        )}
       </div>
       <div className="text-right sm:col-start-4 sm:row-start-1">
-        <div className="font-semibold tabular-nums text-slate-900">{plata(parte?.monto ?? i.monto, i.moneda)}</div>
+        {/* El resumen de una tarjeta muestra lo que hay que pagarle (el total). */}
+        <div className="font-semibold tabular-nums text-slate-900">{plata(parte?.monto ?? i.resumen?.total ?? i.monto, i.moneda)}</div>
         <div className="text-[11px] text-slate-400">
-          {parte ? `de ${plata(i.monto, i.moneda)}` : i.estado === "parcial" ? `falta ${plata(i.falta, i.moneda)}` : i.boleta !== null ? "de la boleta" : ""}
+          {parte ? `de ${plata(i.monto, i.moneda)}` : i.estado === "parcial" ? `falta ${plata(faltaDe(i), i.moneda)}` : i.boleta !== null ? "de la boleta" : ""}
         </div>
       </div>
       <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 sm:col-start-3 sm:row-start-1">
@@ -297,7 +324,8 @@ function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: b
   const ultima = i.pagos.at(-1);
   const [formaId, setFormaId] = useState(i.formaId && formas.some((f) => f.id === i.formaId && (corregir || !f.archivada)) ? i.formaId : null);
   const [fecha, setFecha] = useState(corregir ? (ultima?.fecha ?? hoy) : hoy);
-  const [monto, setMonto] = useState(aCampo(corregir ? (ultima?.monto ?? i.pagado) : i.falta, true));
+  const falta = faltaDe(i);
+  const [monto, setMonto] = useState(aCampo(corregir ? (ultima?.monto ?? i.pagado) : falta, true));
   const accion = useAccion();
   const n = aNumero(monto);
   const listo = n !== null && n > 0 && formaId !== null && !!fecha;
@@ -305,7 +333,7 @@ function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: b
     if (!listo) return;
     const ok = corregir
       ? await accion(() => put(`/api/pagos/${i.id}/pago`, { monto: n, fecha, formaId }), "Pago corregido")
-      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId }), n + 0.5 < i.falta ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
+      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId }), n + 0.5 < falta ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
     if (ok) onCerrar();
   };
   const atajo = (valor: string, texto: string) => (
@@ -348,8 +376,8 @@ function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: b
             {corregir
               ? i.pagos.length > 1
                 ? `Se pagó en ${i.pagos.length} partes: esto corrige la última.`
-                : `Del total de ${plata(i.monto, i.moneda)}.`
-              : `Falta ${plata(i.falta, i.moneda)}. Si pagás menos, queda pagado en parte y después sumás el resto.`}
+                : `Del total de ${plata(i.resumen?.total ?? i.monto, i.moneda)}.`
+              : `Falta ${plata(falta, i.moneda)}. Si pagás menos, queda pagado en parte y después sumás el resto.`}
           </span>
         </label>
       </div>
@@ -358,13 +386,14 @@ function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: b
 }
 
 function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
-  const [monto, setMonto] = useState(aCampo(i.monto, true));
+  const total = i.resumen?.total ?? i.monto;
+  const [monto, setMonto] = useState(aCampo(total, true));
   const [vence, setVence] = useState(i.vence ?? "");
   const [nota, setNota] = useState(i.nota);
   const accion = useAccion();
   const n = aNumero(monto);
   const guardar = async () => {
-    const cambios = { ...(n !== null && n !== i.monto ? { monto: n } : {}), ...(vence !== (i.vence ?? "") ? { vence: vence || null } : {}), ...(nota !== i.nota ? { nota } : {}) };
+    const cambios = { ...(n !== null && n !== total ? { monto: n } : {}), ...(vence !== (i.vence ?? "") ? { vence: vence || null } : {}), ...(nota !== i.nota ? { nota } : {}) };
     if (await accion(() => put(`/api/pagos/${i.id}`, cambios), "Guardado")) onCerrar();
   };
   return (

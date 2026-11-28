@@ -14,7 +14,7 @@ export const TIPOS_FORMA = ["transferencia", "efectivo", "debito_automatico", "b
 export type FormaPago = typeof pagoForma.$inferSelect;
 
 const avisar = () => bus.avisar("pagos");
-const nombreDeTarjeta = (t: { nombre: string; ultimos4: string }) => `${t.nombre}${t.ultimos4 ? ` ···${t.ultimos4}` : ""}`;
+export const nombreDeTarjeta = (t: { nombre: string; ultimos4: string }) => `${t.nombre}${t.ultimos4 ? ` ···${t.ultimos4}` : ""}`;
 export const nombreDePersona = (nombre: string) => `Lo pagó: ${nombre}`;
 
 /**
@@ -133,13 +133,15 @@ export function elegirForma<F extends { nombre: string }>(formas: F[], texto: st
 
 export const buscarForma = async (texto: string) => elegirForma(await formasActivas(), texto);
 
-/** La forma de la tarjeta con que se paga una suscripción (si la tarjeta tiene su forma activa). */
-export async function formaDeTarjeta(tarjetaId: number) {
+/** La forma de la tarjeta con que se paga una suscripción (si la tarjeta tiene su forma activa; una tarjeta nueva, la crea). */
+export async function formaDeTarjeta(tarjetaId: number, sincronizada = false): Promise<number | null> {
   const [f] = await db
     .select({ id: pagoForma.id })
     .from(pagoForma)
     .where(and(eq(pagoForma.tarjetaId, tarjetaId), eq(pagoForma.archivada, false)));
-  return f?.id ?? null;
+  if (f || sincronizada) return f?.id ?? null;
+  await sincronizarAutomaticas();
+  return formaDeTarjeta(tarjetaId, true);
 }
 
 /** Al borrar una tarjeta, su forma queda archivada (el historial la sigue nombrando). */

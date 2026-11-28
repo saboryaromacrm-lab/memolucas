@@ -1,23 +1,24 @@
 import { asc, count, eq, max } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { pagoCategoria, pagoFijo, pagoMes } from "../db/schema.js";
+import { pagoCategoria, pagoFijo, pagoMes, suscripcion } from "../db/schema.js";
 import { bus } from "../lib/eventos.js";
 import { normalizar } from "../lib/textos.js";
 import { ErrorUsuario } from "./recordatorios.js";
 
-// Las categorías de Pagos (Alquiler, Servicios, Impuestos…): las editás en Configuración. Los pagos guardan el nombre,
-// así que renombrar o pasar a otra cambia también los pagos (los de todos los meses, también los viejos).
+// Las categorías de Pagos (Alquiler, Servicios, Impuestos…): las editás en Configuración. Los pagos y las suscripciones
+// guardan el nombre, así que renombrar o pasar a otra cambia también los pagos (los de todos los meses, también los viejos).
 
 const avisar = () => bus.avisar("pagos");
 
-/** En tu orden, con cuántos pagos (fijos y de cada mes) la usan. */
+/** En tu orden, con cuántos pagos (fijos, suscripciones y de cada mes) la usan. */
 export async function listarCategorias() {
-  const [categorias, fijos, meses] = await Promise.all([
+  const [categorias, fijos, meses, suscripciones] = await Promise.all([
     db.select().from(pagoCategoria).orderBy(asc(pagoCategoria.orden), asc(pagoCategoria.id)),
     db.select({ categoria: pagoFijo.categoria, n: count() }).from(pagoFijo).groupBy(pagoFijo.categoria),
     db.select({ categoria: pagoMes.categoria, n: count() }).from(pagoMes).groupBy(pagoMes.categoria),
+    db.select({ categoria: suscripcion.categoria, n: count() }).from(suscripcion).groupBy(suscripcion.categoria),
   ]);
-  const usos = (nombre: string) => [...fijos, ...meses].filter((u) => u.categoria === nombre).reduce((s, u) => s + u.n, 0);
+  const usos = (nombre: string) => [...fijos, ...meses, ...suscripciones].filter((u) => u.categoria === nombre).reduce((s, u) => s + u.n, 0);
   return categorias.map((c) => ({ id: c.id, nombre: c.nombre, orden: c.orden, fijos: fijos.find((u) => u.categoria === c.nombre)?.n ?? 0, usos: usos(c.nombre) }));
 }
 
@@ -67,6 +68,7 @@ export async function renombrarCategoria(id: number, nombre: string) {
     await tx.update(pagoCategoria).set({ nombre: n }).where(eq(pagoCategoria.id, id));
     await tx.update(pagoFijo).set({ categoria: n }).where(eq(pagoFijo.categoria, c.nombre));
     await tx.update(pagoMes).set({ categoria: n }).where(eq(pagoMes.categoria, c.nombre));
+    await tx.update(suscripcion).set({ categoria: n }).where(eq(suscripcion.categoria, c.nombre));
   });
   avisar();
 }
@@ -90,6 +92,7 @@ export async function borrarCategoria(id: number, pasarA?: number) {
     if (destino) {
       await tx.update(pagoFijo).set({ categoria: destino.nombre }).where(eq(pagoFijo.categoria, c.nombre));
       await tx.update(pagoMes).set({ categoria: destino.nombre }).where(eq(pagoMes.categoria, c.nombre));
+      await tx.update(suscripcion).set({ categoria: destino.nombre }).where(eq(suscripcion.categoria, c.nombre));
     }
     await tx.delete(pagoCategoria).where(eq(pagoCategoria.id, id));
   });

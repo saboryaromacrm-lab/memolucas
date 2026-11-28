@@ -37,7 +37,7 @@ const Fecha = z.string().describe("ISO 8601 con offset, ej. 2026-11-24T09:00:00-
 
 /** Lo que devuelve cada herramienta: JSON, o el error explicado (para que el modelo se lo diga al usuario). */
 /** Un pago, corto, para el asistente. */
-const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago"> & { vencido?: boolean }) => ({
+const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago" | "resumen"> & { vencido?: boolean }) => ({
   id: i.id,
   pago: `${i.nombre} · ${i.lugar}`,
   // Lo de mes vencido: a qué mes corresponde (el F-931 de octubre que se paga en noviembre).
@@ -49,6 +49,8 @@ const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "mo
   estado: i.vencido ? "vencido" : i.estado,
   // Con qué se pagó (sin pagar, la forma es solo la que se sugiere).
   ...(i.pagado > 0 && i.forma ? { forma: i.forma } : {}),
+  // El resumen de una tarjeta: lo que hay que pagar es el total; monto y pagado no cuentan lo que ya está en Suscripciones.
+  ...(i.resumen?.enSuscripciones ? { totalDelResumen: i.resumen.total, pagadoDelResumen: i.resumen.pagado, yaEnSuscripciones: i.resumen.enSuscripciones } : {}),
 });
 
 /** Por WhatsApp, el pago al que le falta la forma: después de la respuesta va la encuesta para elegirla. */
