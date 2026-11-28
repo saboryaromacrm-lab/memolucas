@@ -161,17 +161,23 @@ export function Encabezado({ titulo, subtitulo, acciones }: { titulo: string; su
 }
 
 // ───────────── Avisos (toasts) ─────────────
-type Aviso = { id: number; texto: string; tipo: "ok" | "error" };
-const CtxAvisos = createContext<(texto: string, tipo?: "ok" | "error") => void>(() => {});
+/** accion: un botón en el aviso («Deshacer»); con él, el aviso dura más. */
+type AccionAviso = { texto: string; onClick: () => void };
+type Aviso = { id: number; texto: string; tipo: "ok" | "error"; accion?: AccionAviso };
+const CtxAvisos = createContext<(texto: string, tipo?: "ok" | "error", accion?: AccionAviso) => void>(() => {});
 export const useAviso = () => useContext(CtxAvisos);
 
 export function ProveedorAvisos({ children }: { children: ReactNode }) {
   const [avisos, setAvisos] = useState<Aviso[]>([]);
-  const avisar = useCallback((texto: string, tipo: "ok" | "error" = "ok") => {
-    const id = Date.now() + Math.random();
-    setAvisos((a) => [...a, { id, texto, tipo }]);
-    setTimeout(() => setAvisos((a) => a.filter((x) => x.id !== id)), tipo === "error" ? 6000 : 3500);
-  }, []);
+  const sacar = useCallback((id: number) => setAvisos((a) => a.filter((x) => x.id !== id)), []);
+  const avisar = useCallback(
+    (texto: string, tipo: "ok" | "error" = "ok", accion?: AccionAviso) => {
+      const id = Date.now() + Math.random();
+      setAvisos((a) => [...a, { id, texto, tipo, accion }]);
+      setTimeout(() => sacar(id), tipo === "error" || accion ? 6000 : 3500);
+    },
+    [sacar],
+  );
   return (
     <CtxAvisos.Provider value={avisar}>
       {children}
@@ -185,6 +191,11 @@ export function ProveedorAvisos({ children }: { children: ReactNode }) {
           >
             {a.tipo === "ok" ? <CheckCircle2 className="size-4 text-marca" /> : <XCircle className="size-4" />}
             {a.texto}
+            {a.accion && (
+              <button className="ml-1 rounded-md px-2 py-1 font-semibold text-marca hover:bg-white/10" onClick={() => (sacar(a.id), a.accion!.onClick())}>
+                {a.accion.texto}
+              </button>
+            )}
           </div>
         ))}
       </div>
