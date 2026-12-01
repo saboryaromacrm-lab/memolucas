@@ -82,6 +82,9 @@ export const configuracion = pgTable("configuracion", {
   demoraMinMs: integer("demora_min_ms").notNull().default(1000),
   demoraMaxMs: integer("demora_max_ms").notNull().default(3000),
   alertaDesconexionMin: integer("alerta_desconexion_min").notNull().default(10),
+  /** Las claves de las notificaciones al celular (Web Push): se crean solas la primera vez. La privada, cifrada. */
+  pushClavePublica: text("push_clave_publica"),
+  pushClavePrivadaCifrada: text("push_clave_privada_cifrada"),
   minutosAtrasado: integer("minutos_atrasado").notNull().default(3),
 
   groqApiKeyCifrada: text("groq_api_key_cifrada"),
@@ -181,6 +184,16 @@ export const blocPestana = pgTable("bloc_pestana", {
 });
 
 /** Versiones anteriores de cada pestaña (las últimas 30), para recuperar lo que se borró sin querer. */
+/** Los dispositivos que reciben las notificaciones (el celular, la compu): la dirección y sus claves, cifradas. */
+export const pushDispositivo = pgTable("push_dispositivo", {
+  id: serial("id").primaryKey(),
+  /** Huella de la dirección (para no repetir el mismo dispositivo); la dirección va cifrada con las claves. */
+  huella: text("huella").notNull().unique(),
+  datosCifrados: text("datos_cifrados").notNull(),
+  nombre: text("nombre").notNull(),
+  creadoEn: creadoEn(),
+});
+
 export const blocVersion = pgTable(
   "bloc_version",
   {

@@ -27,6 +27,7 @@ import { rutasNotas } from "./rutas/notas.js";
 import { rutasPanel } from "./rutas/panel.js";
 import { rutasRecordatorios } from "./rutas/recordatorios.js";
 import { rutasWhatsapp } from "./rutas/whatsapp.js";
+import { rutasNotificaciones } from "./rutas/notificaciones.js";
 import { rutasSalud } from "./rutas/salud.js";
 import { rutasSuscripciones } from "./rutas/suscripciones.js";
 import { rutasTarjetas } from "./rutas/tarjetas.js";
@@ -127,6 +128,7 @@ export async function crearServidor() {
       await privado.register(rutasRecordatorios);
       await privado.register(rutasConfiguracion);
       await privado.register(rutasWhatsapp);
+      await privado.register(rutasNotificaciones);
       await privado.register(rutasPanel);
       await privado.register(rutasNotas);
       await privado.register(rutasCalculadoras);

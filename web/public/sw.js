@@ -14,7 +14,7 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api") || url.pathname === "/health") return;
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api") || url.pathname.startsWith("/health")) return;
   // Red primero; si no hay conexión, lo guardado.
   e.respondWith(
     fetch(e.request)
@@ -26,5 +26,33 @@ self.addEventListener("fetch", (e) => {
         return r;
       })
       .catch(() => caches.match(e.request.mode === "navigate" ? "/" : e.request).then((r) => r || Response.error())),
+  );
+});
+
+// Notificaciones (por ejemplo, si el bot de WhatsApp se cae): llegan aunque el panel esté cerrado.
+self.addEventListener("push", (e) => {
+  const d = e.data ? e.data.json() : {};
+  e.waitUntil(
+    self.registration.showNotification(d.titulo || "Memolucas", {
+      body: d.cuerpo || "",
+      icon: "/icono-192.png",
+      badge: "/icono-192.png",
+      tag: d.etiqueta,
+      renotify: !!d.etiqueta,
+      data: { url: d.url || "/" },
+    }),
+  );
+});
+
+// Al tocarla: si el panel está abierto, va ahí; si no, lo abre.
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((ventanas) => {
+      const abierta = ventanas.find((v) => new URL(v.url).origin === self.location.origin);
+      if (abierta) return abierta.focus().then((v) => v.navigate(url));
+      return self.clients.openWindow(url);
+    }),
   );
 });

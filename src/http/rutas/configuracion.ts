@@ -58,7 +58,7 @@ const Cambios = z
 
 export async function configPublica() {
   const cfg = await obtenerConfig();
-  const { iaApiKeyCifrada, groqApiKeyCifrada, ...resto } = cfg;
+  const { iaApiKeyCifrada, groqApiKeyCifrada, pushClavePrivadaCifrada: _push, ...resto } = cfg;
   return {
     ...resto,
     apiKeyPropia: !!iaApiKeyCifrada,

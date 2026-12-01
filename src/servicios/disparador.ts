@@ -11,6 +11,7 @@ import { sinFormato } from "../bot/frases.js";
 import { opcionesAviso, registrarEncuesta } from "./encuestas.js";
 import { registrarMensaje } from "./mensajes.js";
 import { avanzarRecurrente, cerrarSiCorresponde } from "./recordatorios.js";
+import { recordatorioDemorado } from "./vigilancia.js";
 
 type Agendar = (ocurrenciaId: number, cuando: Date) => Promise<void>;
 let reagendar: Agendar = async () => {};
@@ -104,7 +105,11 @@ async function procesar(id: number): Promise<void> {
   }
 
   const wa = enviador();
-  if (!wa.conectado()) return; // Se reintenta al reconectar (barrido).
+  if (!wa.conectado()) {
+    // Sale al reconectar (barrido); si la caída es larga, va antes por notificación al celular.
+    await recordatorioDemorado(oc.id, rec.titulo, oc.proximoEnvioEn ?? oc.programadaPara);
+    return;
+  }
 
   const { texto, atrasada } = textoAviso(oc, rec, cfg, ahora);
   const encuesta = conEncuesta(oc, cfg);
