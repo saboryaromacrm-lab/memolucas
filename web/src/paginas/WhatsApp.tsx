@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertTriangle, Clock, KeyRound, Link2Off, Loader2, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, X } from "lucide-react";
+import { AlertTriangle, Bell, BellRing, Clock, KeyRound, Link2Off, Loader2, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, X } from "lucide-react";
 import { Ayuda, Boton, Cargando, Encabezado, Modal, useAccion } from "../componentes/ui";
 import { del, post, put } from "../lib/api";
 import { cuandoCorto, fechaHora, haceCuanto } from "../lib/fechas";
@@ -77,6 +77,8 @@ export function WhatsApp() {
         </section>
 
         <div className="space-y-6">
+          <AvisosAlCelular />
+
           <section className="tarjeta p-5">
             <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800">
               <ShieldCheck className="size-4 text-marca-oscuro" /> Número autorizado
@@ -378,6 +380,117 @@ function TuWhatsapp() {
       >
         <p className="text-sm text-slate-600">Se cierra la sesión en tu teléfono y se borra todo lo guardado: chats, mensajes y los programados que no salieron.</p>
       </Modal>
+    </section>
+  );
+}
+
+// ───────────── Avisos al celular (si el bot se cae) ─────────────
+
+type Dispositivos = { clave: string; dispositivos: { id: number; nombre: string; creadoEn: string; esteDispositivo: boolean }[] };
+
+const conNotificaciones = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+/** La clave del servidor como la pide el navegador. */
+function aBytes(base64: string) {
+  const b = atob((base64 + "=".repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+/** «Celular Android», «iPhone», «Compu (Windows)»…: para reconocerlo en la lista. */
+function nombreDispositivo() {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad/.test(ua)) return /iPad/.test(ua) ? "iPad" : "iPhone";
+  if (/Android/.test(ua)) return "Celular Android";
+  return `Compu (${/Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : "Linux"})`;
+}
+
+/**
+ * Las notificaciones de este dispositivo: si el bot de WhatsApp queda caído, avisan por acá (con los recordatorios que se
+ * demoran) y cuando vuelve. Se activan una vez en cada dispositivo.
+ */
+function AvisosAlCelular() {
+  const [suscripcion, setSuscripcion] = useState<PushSubscription | null | undefined>(conNotificaciones() ? undefined : null);
+  const { datos } = useDatos<Dispositivos>(suscripcion === undefined ? null : `/api/notificaciones${suscripcion ? `?endpoint=${encodeURIComponent(suscripcion.endpoint)}` : ""}`, ["configuracion"]);
+  const [ocupado, setOcupado] = useState(false);
+  const accion = useAccion();
+
+  useEffect(() => {
+    if (!conNotificaciones()) return;
+    void navigator.serviceWorker.getRegistration().then(async (r) => setSuscripcion((await r?.pushManager.getSubscription()) ?? null));
+  }, []);
+
+  const activar = async () => {
+    setOcupado(true);
+    await accion(async () => {
+      if ((await Notification.requestPermission()) !== "granted") throw new Error("No diste permiso: activalo en la configuración del navegador (notificaciones de este sitio) y probá de nuevo.");
+      const r = await navigator.serviceWorker.ready;
+      const s = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: aBytes(datos!.clave) });
+      await post("/api/notificaciones", { suscripcion: s.toJSON(), nombre: nombreDispositivo() });
+      setSuscripcion(s);
+    }, "Notificaciones activadas en este dispositivo");
+    setOcupado(false);
+  };
+  const desactivar = async (id: number, este: boolean) => {
+    await accion(async () => {
+      if (este) await suscripcion?.unsubscribe();
+      await del(`/api/notificaciones/${id}`);
+      if (este) setSuscripcion(null);
+    }, "Listo, ya no le llegan");
+  };
+
+  const este = datos?.dispositivos.find((d) => d.esteDispositivo);
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  return (
+    <section className="tarjeta p-5">
+      <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <Bell className="size-4 text-marca-oscuro" /> Avisos al celular si se cae el bot
+      </div>
+      <p className="mb-3 text-xs text-slate-500">
+        Si el bot de WhatsApp queda desconectado más de los minutos de «Alerta de desconexión» (Configuración › Avanzado), te llega una notificación con los recordatorios que se están demorando, y otra cuando vuelve. Se activa una vez en cada dispositivo.
+      </p>
+      {!conNotificaciones() ? (
+        <p className="text-sm text-amber-700">
+          {ios ? "En el iPhone, primero agregá el panel a la pantalla de inicio (Compartir › Agregar a inicio) y abrilo desde ahí." : "Este navegador no permite notificaciones."}
+        </p>
+      ) : !datos ? (
+        <Cargando />
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2">
+            {este ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-marca-suave px-3 py-1.5 text-sm font-medium text-marca-profundo">
+                <BellRing className="size-4" /> Activadas en este dispositivo
+              </span>
+            ) : (
+              <Boton chico variante="primario" icono={<BellRing className="size-3.5" />} cargando={ocupado} onClick={() => void activar()}>
+                Activar en este dispositivo
+              </Boton>
+            )}
+            {datos.dispositivos.length > 0 && (
+              <Boton chico icono={<Send className="size-3.5" />} onClick={() => void accion(() => post("/api/notificaciones/probar"), "Notificación de prueba enviada")}>
+                Mandar una de prueba
+              </Boton>
+            )}
+          </div>
+          {datos.dispositivos.length > 0 && (
+            <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {datos.dispositivos.map((d) => (
+                <li key={d.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                  <Smartphone className="size-4 shrink-0 text-slate-400" />
+                  <span className="min-w-0 flex-1 truncate text-slate-800">
+                    {d.nombre}
+                    {d.esteDispositivo && <span className="text-slate-400"> · este</span>}
+                  </span>
+                  <span className="text-xs text-slate-400">desde {fechaHora(d.creadoEn)}</span>
+                  <button onClick={() => void desactivar(d.id, d.esteDispositivo)} aria-label={`Sacar ${d.nombre}`} title="Que no le lleguen más" className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600">
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
     </section>
   );
 }

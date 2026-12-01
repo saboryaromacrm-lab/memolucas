@@ -282,7 +282,7 @@ export function Configuracion() {
                 <Campo etiqueta="Demora máxima (ms)">
                   <Numero valor={form.demoraMaxMs} min={0} onChange={(v) => set("demoraMaxMs", v)} />
                 </Campo>
-                <Campo etiqueta="Alerta de desconexión (min)" ayuda="Se marca en rojo en el panel">
+                <Campo etiqueta="Alerta de desconexión (min)" ayuda="Se marca en rojo en el panel y, si las activaste (WhatsApp), te llega una notificación al celular">
                   <Numero valor={form.alertaDesconexionMin} min={1} onChange={(v) => set("alertaDesconexionMin", v)} />
                 </Campo>
                 <Campo etiqueta="Considerar atrasado después de (min)">

@@ -18,6 +18,7 @@ import { purgarCargas } from "./pagos-cargas.js";
 import { revisarIA } from "../bot/estado-ia.js";
 import { revisarCreditoIA } from "./credito-ia.js";
 import { avisarPagos, mensajesDelMesPagos } from "./pagos-avisos.js";
+import { vigilarWhatsApp } from "./vigilancia.js";
 import { enviarProgramadosWa, purgarWa } from "./wa-personal.js";
 import { personal } from "../whatsapp/personal.js";
 
@@ -42,6 +43,7 @@ export async function barrer(): Promise<void> {
   barriendo = true;
   try {
     for (const id of await ocurrenciasVencidas()) await procesarOcurrencia(id);
+    await vigilarWhatsApp();
     for (const rec of await recurrentesParaAvanzar()) await avanzarRecurrente(rec);
     await revisarResumenDiario();
     await avisarSuscripciones();
