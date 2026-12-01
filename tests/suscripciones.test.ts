@@ -97,7 +97,8 @@ describe("suscripciones", () => {
     await avisarSuscripciones();
     expect(wa.enviados.at(-1)!.texto).toContain("*Netflix* vence hoy");
     await bot.procesar(voto(wa.encuestas.at(-1)!.id, "⏰ Recordame mañana"));
-    expect(respuestas.at(-1)).toBe("⏰ Dale, te recuerdo *Netflix* mañana a las 9:00.");
+    // Lo elegido ya dice cuándo: solo una reacción ⏰ sobre la encuesta.
+    expect(respuestas.at(-1)).toBe("(reacción ⏰)");
     vi.setSystemTime(local("2026-11-24T09:00"));
     await avisarSuscripciones();
     expect(wa.enviados.at(-1)!.texto).toContain("*Netflix* venció hace 1 día");
