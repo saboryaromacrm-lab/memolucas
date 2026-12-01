@@ -476,11 +476,14 @@ describe("bot", () => {
     expect(wa.enviados[0].texto).not.toContain("Respondé *listo*");
     expect(wa.encuestas[0].opciones).toEqual(["✅ Hecho", "⏰ En 15 min", "⏰ En 1 h", "📅 Mañana a las 09:00"]);
 
+    // Lo elegido ya dice la hora: sin mensaje, solo ⏰ sobre la encuesta (y queda pospuesto).
     await bot.procesar(voto(wa.encuestas[0].id, "⏰ En 15 min"));
-    expect(respuestas.at(-1)).toContain("hoy a las 9:15");
+    expect(respuestas).toHaveLength(1);
+    expect(reacciones).toEqual([{ id: wa.encuestas[0].id, emoji: "⏰" }]);
     // Un segundo voto en la misma encuesta no hace nada.
     await bot.procesar(voto(wa.encuestas[0].id, "✅ Hecho"));
-    expect(respuestas).toHaveLength(2);
+    expect(respuestas).toHaveLength(1);
+    expect(reacciones).toHaveLength(1);
 
     vi.setSystemTime(local("2026-10-22T09:15"));
     for (const id of await ocurrenciasVencidas()) await procesarOcurrencia(id);
@@ -488,7 +491,7 @@ describe("bot", () => {
     const antes = respuestas.length;
     await bot.procesar(voto(wa.encuestas[1].id, "✅ Hecho"));
     expect(respuestas).toHaveLength(antes);
-    expect(reacciones).toEqual([{ id: wa.encuestas[1].id, emoji: "✅" }]);
+    expect(reacciones.at(-1)).toEqual({ id: wa.encuestas[1].id, emoji: "✅" });
     expect(await recordatoriosActivos()).toHaveLength(0);
   });
 

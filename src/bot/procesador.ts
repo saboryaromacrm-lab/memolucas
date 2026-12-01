@@ -304,20 +304,20 @@ export class Procesador {
   }
 
   /**
-   * Una confirmación sin nada nuevo que contar ("guardé la nota"): solo una reacción a tu mensaje. En el historial queda
-   * el emoji con qué se hizo; si WhatsApp no deja reaccionar, va el texto.
+   * Una confirmación sin nada nuevo que contar ("guardé la nota"): solo una reacción a tu mensaje (o a la encuesta que
+   * votaste: sobre). En el historial queda el emoji con qué se hizo; si WhatsApp no deja reaccionar, va el texto.
    */
-  private async reaccionarODecir(emoji: string, que: string, texto: string, intencion: string) {
-    const msg = contexto.getStore()?.msg;
+  private async reaccionarODecir(emoji: string, que: string, texto: string, intencion: string, sobre?: WAMessage, recordatorioId?: number) {
+    const msg = sobre ?? contexto.getStore()?.msg;
     if (msg?.key.id)
       try {
         await this.canal.reaccionar(msg, emoji);
-        await registrarAqui({ direccion: "saliente", tipo: "reaccion", texto: `${emoji} ${que}`, intencionDetectada: intencion });
+        await registrarAqui({ direccion: "saliente", tipo: "reaccion", texto: `${emoji} ${que}`, recordatorioId: recordatorioId ?? null, intencionDetectada: intencion });
         return;
       } catch (err) {
         await registrar("aviso", "bot", "No se pudo reaccionar: va el texto", err);
       }
-    return this.decir(texto, { intencion });
+    return this.decir(texto, { intencion, recordatorioId });
   }
 
   /** Manda una encuesta (si están activadas). Devuelve false si no se pudo, para contestar con texto. */
@@ -440,7 +440,8 @@ export class Procesador {
             : elegida === 2
               ? new Date(Date.now() + 60 * 60_000)
               : ahora().plus({ days: 1 }).set({ hour: h || 9, minute: mi || 0, second: 0, millisecond: 0 }).toJSDate();
-        return this.posponerA(a.ocurrenciaId, hasta);
+        // Lo elegido ya dice la hora: alcanza con una reacción sobre la encuesta.
+        return this.posponerA(a.ocurrenciaId, hasta, encuesta);
       }
       case "propuesta": {
         const b = await borradorActivo(a.borradorId);
@@ -456,7 +457,7 @@ export class Procesador {
         return this.ejecutarSeguro(interp, { ocCitada: null, borrador: await borradorActivo(), msg: encuesta });
       }
       case "suscripcion":
-        return this.contestarSuscripcion(a.suscripcionId, elegida === 0 ? "renovar" : "recordar");
+        return this.contestarSuscripcion(a.suscripcionId, elegida === 0 ? "renovar" : "recordar", encuesta);
       case "pago": {
         const b = await borradorActivo(a.borradorId);
         if (!b?.datos.pago) return this.decir(frases.yaCerrado());
@@ -1118,16 +1119,19 @@ export class Procesador {
   }
 
   /** "Renovada" o "Recordame mañana" sobre el aviso de vencimiento de una suscripción. */
-  private async contestarSuscripcion(id: number, accion: "renovar" | "recordar") {
+  /** sobre: la encuesta que votaste (se reacciona sobre ella, sin texto). */
+  private async contestarSuscripcion(id: number, accion: "renovar" | "recordar", sobre?: WAMessage) {
     try {
       if (accion === "recordar") {
         const { s, cuando } = await recordarSuscripcionManana(id);
-        return this.decir(`⏰ Dale, te recuerdo *${s.nombre}* mañana a las ${cuando.toFormat("H:mm")}.`, { intencion: "recordar_suscripcion" });
+        const texto = `⏰ Dale, te recuerdo *${s.nombre}* mañana a las ${cuando.toFormat("H:mm")}.`;
+        if (sobre) return this.reaccionarODecir("⏰", `${s.nombre}: mañana a las ${cuando.toFormat("H:mm")}`, texto, "recordar_suscripcion", sobre);
+        return this.decir(texto, { intencion: "recordar_suscripcion" });
       }
       const { renovada, s } = await renovarDesdeAviso(id);
       const vence = DateTime.fromISO(s.fechaVto).setLocale("es").toFormat("cccc dd/MM/yyyy");
       if (!renovada) return this.decir(`*${s.nombre}* ya estaba renovada: vence el ${vence}.`, { intencion: "renovar_suscripcion" });
-      return this.reaccionarODecir("🔄", `${s.nombre} renovada (vence el ${vence})`, `🔄 Listo: *${s.nombre}* renovada. Ahora vence el ${vence}.`, "renovar_suscripcion");
+      return this.reaccionarODecir("🔄", `${s.nombre} renovada (vence el ${vence})`, `🔄 Listo: *${s.nombre}* renovada. Ahora vence el ${vence}.`, "renovar_suscripcion", sobre);
     } catch (err) {
       if (err instanceof ErrorUsuario) return this.decir(err.message);
       throw err;
@@ -1142,14 +1146,15 @@ export class Procesador {
     await registrarAqui({ direccion: "saliente", tipo: "reaccion", texto: "✅", recordatorioId: oc.recordatorioId, intencionDetectada: "confirmar" });
   }
 
-  private async posponerA(ocId: number, hasta: Date) {
+  /** sobre: la encuesta que votaste (se reacciona ⏰ sobre ella, sin texto); si no, se contesta para qué quedó. */
+  private async posponerA(ocId: number, hasta: Date, sobre?: WAMessage) {
     const pos = await posponerOcurrencia(ocId, hasta);
     if (!pos) return this.decir(frases.yaCerrado());
     const rec = await obtenerRecordatorio(pos.recordatorioId);
-    return this.decir(frases.pospuesto(rec?.titulo ?? "el recordatorio", formatearCuando(hasta)), {
-      recordatorioId: pos.recordatorioId,
-      intencion: "posponer",
-    });
+    const titulo = rec?.titulo ?? "el recordatorio";
+    const texto = frases.pospuesto(titulo, formatearCuando(hasta));
+    if (sobre) return this.reaccionarODecir("⏰", `Pospuesto: ${titulo} para ${formatearCuando(hasta)}`, texto, "posponer", sobre, pos.recordatorioId);
+    return this.decir(texto, { recordatorioId: pos.recordatorioId, intencion: "posponer" });
   }
 
   private async aceptarBorrador(id: number, d: DatosBorrador) {
