@@ -26,6 +26,8 @@ const runner = (p: Params) => ({
   },
 });
 const interpretar = vi.fn<(...a: unknown[]) => Promise<Interpretacion>>();
+const leerEnlace = vi.fn();
+vi.mock("../src/servicios/enlaces.js", async (orig) => ({ ...(await orig<object>()), leerEnlace: (...a: unknown[]) => leerEnlace(...a) }));
 vi.mock("../src/bot/ia.js", async (orig) => ({
   ...(await orig<object>()),
   cliente: () => ({ beta: { messages: { toolRunner: (p: Params) => runner(p) } } }),
@@ -100,6 +102,7 @@ describe("asistente", () => {
       "wa_alias",
       "wa_enviar",
       "wa_programados",
+      "ver_enlace",
       "resumir_video",
       "borrar",
       "web_search",
@@ -118,6 +121,43 @@ describe("asistente", () => {
 
     // Gasto de las dos preguntas: entrada (con caché leída a 0,1×), salida y una búsqueda web cada una, a precio de Sonnet.
     expect((await gastoDelMes()).costoUsd).toBeCloseTo(2 * (((1000 + 500 + 200) * 2 + 150 * 10) / 1e6 + 0.01), 6);
+  });
+
+  it("ver_enlace: abre el link que mandó y le pasa el texto y la imagen para mirarla; y no agenda sin que lo pida", async () => {
+    leerEnlace.mockResolvedValueOnce({
+      url: "https://www.instagram.com/p/ABC/",
+      urlFinal: "https://www.instagram.com/p/ABC/",
+      sitio: "Instagram",
+      titulo: "Kieto en Instagram",
+      descripcion: "Nuevas bebidas de verano: Cold brew de maracuyá y Tónica de espresso",
+      texto: null,
+      evento: null,
+      imagen: { datos: Buffer.from("jpg"), mime: "image/jpeg" },
+      legible: true,
+      motivo: null,
+    });
+    leerEnlace.mockResolvedValueOnce({ url: "x", urlFinal: "x", sitio: "Instagram", titulo: null, descripcion: null, texto: null, evento: null, imagen: null, legible: false, motivo: "Instagram pide iniciar sesión" });
+    let resultados: unknown[] = [];
+    guion.mockReturnValueOnce({
+      llamadas: [
+        { name: "ver_enlace", input: { url: "https://www.instagram.com/p/ABC/" } },
+        { name: "ver_enlace", input: { url: "https://www.instagram.com/p/OTRO/" } },
+        { name: "ver_enlace", input: { url: "javascript:alert(1)" } },
+      ],
+      responder: (r) => ((resultados = r), "Son el cold brew de maracuyá y la tónica de espresso."),
+    });
+    expect((await preguntar("¿qué bebidas son?")).json().respuesta).toContain("maracuyá");
+    const [con, sin, malo] = resultados as [{ type: string; text?: string; source?: { media_type: string; data: string } }[], string, string];
+    expect(JSON.parse(con[0].text!)).toMatchObject({ sitio: "Instagram", texto_de_la_publicacion: expect.stringContaining("Cold brew") });
+    expect(con[1]).toMatchObject({ type: "image", source: { media_type: "image/jpeg", data: Buffer.from("jpg").toString("base64") } });
+    expect(sin).toBe("No se pudo leer ese link: Instagram pide iniciar sesión.");
+    expect(malo).toBe("Error: ese no es un link válido.");
+    expect(leerEnlace).toHaveBeenCalledTimes(2);
+    // Las reglas: no agendar lo que espera su voto, y abrir el link antes de decir que no lo vio.
+    const { system, tools } = guion.mock.calls[0][0];
+    expect(system).toContain("no lo agendes por tu cuenta");
+    expect(system).toContain("ver_enlace");
+    expect((tools.find((t) => t.name === "crear_recordatorio") as unknown as { description: string }).description).toContain("Solo si en su mensaje te pidió");
   });
 
   it("borrar pide confirmación; con el tope de gasto alcanzado no usa la IA", async () => {
