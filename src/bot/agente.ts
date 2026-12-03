@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { BetaToolResultContentBlockParam } from "@anthropic-ai/sdk/resources/beta";
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Canal } from "../db/schema.js";
@@ -22,6 +23,7 @@ import { nombreMes, periodoDe } from "../servicios/pagos-reglas.js";
 import { diasParaVencer } from "../servicios/vencimientos.js";
 import { buscarMensajesWa, cancelarProgramadoWa, DIAS_GUARDADO, enviarWa, fijarAliasWa, leerChatWa, listarChatsWa, programadosWa, type MensajeLeido } from "../servicios/wa-personal.js";
 import { ErrorVideo, esLinkDeVideo, leerVideo, textoErrorVideo } from "../servicios/videos.js";
+import { leerEnlace } from "../servicios/enlaces.js";
 import { personal } from "../whatsapp/personal.js";
 import { resumirVideo } from "./resumir-video.js";
 import { cliente, ErrorIA, gastoDelMes, registrarUso } from "./ia.js";
@@ -70,6 +72,28 @@ async function seguro(fn: () => Promise<unknown>): Promise<string> {
   }
 }
 
+/** Un link abierto para el asistente: lo que dice (texto) y su imagen principal (para mirarla). */
+async function verEnlace(url: string): Promise<string | BetaToolResultContentBlockParam[]> {
+  let link: URL;
+  try {
+    link = new URL(url.trim());
+    if (!/^https?:$/.test(link.protocol)) throw new Error();
+  } catch {
+    return "Error: ese no es un link válido.";
+  }
+  try {
+    const c = await leerEnlace(link.href);
+    if (!c.legible) return `No se pudo leer ese link${c.motivo ? `: ${c.motivo}` : ""}.`;
+    const datos = { sitio: c.sitio, titulo: c.titulo, texto_de_la_publicacion: c.descripcion, pagina: c.texto?.slice(0, 6000) ?? null, evento: c.evento, imagen: c.imagen ? "la principal, abajo" : "sin imagen" };
+    const bloques: BetaToolResultContentBlockParam[] = [{ type: "text", text: JSON.stringify(datos) }];
+    if (c.imagen) bloques.push({ type: "image", source: { type: "base64", media_type: c.imagen.mime as "image/jpeg", data: c.imagen.datos.toString("base64") } });
+    return bloques;
+  } catch (err) {
+    if (err instanceof ErrorUsuario) return `Error: ${err.message}`;
+    return "No se pudo abrir ese link (la página no respondió o no deja entrar).";
+  }
+}
+
 /** Las herramientas de tu WhatsApp, solo si está vinculado. */
 async function conTuWhatsapp(fn: () => Promise<unknown>): Promise<string> {
   if (!(await personal.tieneSesion())) return "Error: tu WhatsApp no está vinculado. Se vincula en el panel: WhatsApp → Tu WhatsApp.";
@@ -110,7 +134,8 @@ function herramientas(origen: Canal, despues: Despues) {
     }),
     betaZodTool({
       name: "crear_recordatorio",
-      description: "Crea un recordatorio que el bot avisa por WhatsApp.",
+      description:
+        "Crea un recordatorio que el bot avisa por WhatsApp. Solo si en su mensaje te pidió que lo agendes o se lo recuerdes, o te dijo que sí cuando se lo preguntaste. Si hay una propuesta esperando su voto (la encuesta «¿Lo agendo?»), no la crees vos: esperá que vote.",
       inputSchema: z.object({
         titulo: z.string().describe('Corto, con mayúscula inicial y sin "recordame"'),
         fecha_hora: Fecha,
@@ -458,6 +483,13 @@ function herramientas(origen: Canal, despues: Despues) {
       run: () => seguro(programadosWa),
     }),
     betaZodTool({
+      name: "ver_enlace",
+      description:
+        "Abre un link que mandó (una publicación de Instagram o Facebook, una página, un evento) y trae su texto y la imagen principal para que la mires. Usalo cuando pregunta algo de un link. De Instagram y Facebook solo se ve el texto de la publicación y la primera foto: si lo que pregunta está en las otras fotos de un carrusel, decíselo y pedile que te mande capturas. Para videos usá resumir_video.",
+      inputSchema: z.object({ url: z.string() }),
+      run: ({ url }) => verEnlace(url),
+    }),
+    betaZodTool({
       name: "resumir_video",
       description:
         "Mira y resume un video de TikTok, reel de Instagram, YouTube o Facebook: de qué trata, y las páginas o herramientas que nombra con sus links. Mostralo con una lista numerada y ofrecé guardar los links (guardar_link) o la nota (guardar_nota).",
@@ -486,6 +518,8 @@ Tenés herramientas sobre sus cosas: agenda y recordatorios, notas, el Bloc (pes
 - Respondé con sus datos reales usando las herramientas; no inventes. Si algo no está, decilo.
 - Si un pedido es claro, hacelo directo. Si falta algo clave (por ejemplo la fecha), preguntá.
 - Para borrar: primero preguntá "¿Lo borro?" y recién cuando conteste que sí, llamá a borrar con confirmado=true.
+- Recordatorios: creálos solo si te lo pidió (o dijo que sí a tu pregunta). Si mandó un link y quedó una encuesta «¿Lo agendo?», esa decisión es suya: no lo agendes por tu cuenta.
+- Links: lo que contaste antes de un link salió de su publicación (texto y foto principal). Si pregunta algo más, abrilo con ver_enlace y mirá; no digas que no lo verificaste si no lo abriste de nuevo.
 - Su WhatsApp: podés leer, resumir y buscar sus chats (últimos ${DIAS_GUARDADO} días; si no encontrás algo, decí que no está en esos días y ofrecé buscar más atrás), y mandar o programar mensajes en su nombre. Para mandar: buscá el chat con wa_chats (si hay varios parecidos, preguntá cuál) y llamá a wa_enviar: la primera vez no manda y te dice qué mostrarle; mostralo tal cual y preguntá "¿Lo mando?". Cuando diga que sí, llamá de nuevo a wa_enviar con el mismo chat y el mismo texto. Nunca digas que algo se mandó o se guardó sin que la herramienta lo haya confirmado. Si te dice cómo le dice a alguien ("Maca es Macarena"), guardalo con wa_alias. Nunca contestes a nadie por tu cuenta.
 - Tarjetas: los saldos y cuotas se actualizan importando el resumen en el panel. Desde acá podés anotar compras que hizo (cargar_compra_tarjeta) y cuánto pagó del resumen (marcar_pago_tarjeta). Si pregunta cuánto le viene, usá proximoResumen y aclaralo como estimado: sin impuestos, percepciones ni intereses, y pesos y dólares por separado.
 - Si lo único que tenés para decir es que hiciste lo que pidió (guardaste una nota, un link, texto en el Bloc, una compra de tarjeta, un pago, un apodo o renovaste una suscripción) y no hay nada más que contarle, respondé solo con un emoji: 🗒️ nota, 🔗 link, 💳 tarjeta, 🔄 suscripción renovada, ✅ lo demás. Si hay algo que tenga que saber, contestá con texto.
