@@ -8,6 +8,16 @@ export function fijarZona(zona: string) {
 export const zona = () => ZONA;
 
 export const ahora = () => DateTime.now().setZone(ZONA);
+
+/**
+ * Una fecha y hora que dijo el usuario (el ISO que arma la IA), siempre en su hora local: si la IA escribió otra zona
+ * (Z, o +03:00 en vez de −03:00), vale la hora tal cual la dijo. null: no es una fecha.
+ */
+export function fechaLocal(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const d = DateTime.fromISO(iso, { setZone: true });
+  return d.isValid ? d.setZone(ZONA, { keepLocalTime: true }).toJSDate() : null;
+}
 export const aLocal = (d: Date | string) =>
   (typeof d === "string" ? DateTime.fromISO(d) : DateTime.fromJSDate(d)).setZone(ZONA);
 

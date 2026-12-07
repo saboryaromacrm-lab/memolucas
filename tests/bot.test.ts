@@ -3,7 +3,7 @@ import type { WAMessage } from "baileys";
 import { DateTime } from "luxon";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../src/db/index.js";
-import { grupo, mensaje } from "../src/db/schema.js";
+import { grupo, logSistema, mensaje } from "../src/db/schema.js";
 import { Procesador } from "../src/bot/procesador.js";
 import type { AnalisisEnlace, AnalisisFoto, Interpretacion } from "../src/bot/ia.js";
 import type { ContenidoEnlace } from "../src/servicios/enlaces.js";
@@ -125,15 +125,43 @@ describe("bot", () => {
     expect(await recordatoriosActivos()).toHaveLength(0);
   });
 
-  it("no agenda una hora que ya pasó: pregunta", async () => {
-    interpretar.mockResolvedValue({
-      ...base,
-      intencion: "crear_recordatorio",
-      recordatorios: [{ titulo: "Escribir a Ideas", descripcion: null, fecha_hora: "2026-10-22T06:00:00-03:00", recurrencia: null, avisos_previos_min: [], es_evento: false }],
-    });
+  const item = (titulo: string, fecha_hora: string) => ({ titulo, descripcion: null, fecha_hora, recurrencia: null, avisos_previos_min: [], es_evento: false });
+
+  it("no agenda una hora que ya pasó: dice qué entendió y pregunta (queda en Logs)", async () => {
+    interpretar.mockResolvedValue({ ...base, intencion: "crear_recordatorio", recordatorios: [item("Escribir a Ideas", "2026-10-22T06:00:00-03:00")] });
     await bot.procesar(texto("Escribir a Ideas a las 6"));
-    expect(respuestas[0]).toBe("Esa hora ya pasó 🤔 ¿Te lo pongo más tarde o mañana?");
+    expect(respuestas[0]).toBe("Entendí *hoy a las 6:00*, que ya pasó. ¿Para cuándo te lo pongo?");
+    expect(encuestas).toHaveLength(0);
     expect(await recordatoriosActivos()).toHaveLength(0);
+    const [log] = await db.select().from(logSistema).where(eq(logSistema.origen, "bot"));
+    expect(log.mensaje).toBe("La IA dio una hora que ya pasó para «Escribir a Ideas»");
+  });
+
+  it("la hora es siempre la de acá: si la IA escribe otra zona (+03:00, Z), vale la hora que dijo", async () => {
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "crear_recordatorio", recordatorios: [item("Ir a la pañalera", "2026-10-22T11:00:00+03:00")] });
+    await bot.procesar(texto("recordame ir a la pañalera a las 11 de la mañana"));
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "crear_recordatorio", recordatorios: [item("Llamar al banco", "2026-10-22T15:30:00Z")] });
+    await bot.procesar(texto("llamar al banco a las 15:30"));
+    expect((await recordatoriosActivos()).map((r) => [r.titulo, r.fechaHora.toISOString()])).toEqual([
+      ["Ir a la pañalera", "2026-10-22T14:00:00.000Z"],
+      ["Llamar al banco", "2026-10-22T18:30:00.000Z"],
+    ]);
+  });
+
+  it("si la IA da otro día y esa hora de hoy no pasó: encuesta hoy, mañana u otra fecha", async () => {
+    interpretar.mockResolvedValue({ ...base, intencion: "crear_recordatorio", recordatorios: [item("Ir a la pañalera", "2026-10-21T11:00:00-03:00")] });
+    await bot.procesar(texto("recordame ir a la pañalera a las 11 de la mañana"));
+    expect(respuestas).toHaveLength(0);
+    expect(encuestas[0]).toMatchObject({ nombre: "Entendí ayer a las 11:00, que ya pasó. ¿Cuándo te lo pongo?", opciones: ["🕐 Hoy a las 11:00", "📅 Mañana a las 11:00", "✏️ Otra fecha"] });
+    await bot.procesar(voto(encuestas[0].id, "🕐 Hoy a las 11:00"));
+    expect(respuestas[0]).toContain("📌 *Ir a la pañalera*\n🗓️ Hoy · 11:00");
+    expect((await recordatoriosActivos()).map((r) => r.fechaHora.toISOString())).toEqual(["2026-10-22T14:00:00.000Z"]);
+
+    // «Otra fecha»: pregunta cuándo.
+    await bot.procesar(texto("recordame ir a la pañalera a las 11 de la mañana"));
+    await bot.procesar(voto(encuestas[1].id, "✏️ Otra fecha"));
+    expect(respuestas.at(-1)).toContain("¿");
+    expect(await recordatoriosActivos()).toHaveLength(1);
   });
 
   it("'hoy' contesta la pregunta del bot (¿para qué día?) y no muestra la agenda", async () => {

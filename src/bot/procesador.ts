@@ -17,7 +17,7 @@ import {
   type Ocurrencia,
   type Recordatorio,
 } from "../db/schema.js";
-import { ahora, aLocal, formatearCuando } from "../lib/fechas.js";
+import { ahora, aLocal, fechaLocal, formatearCuando } from "../lib/fechas.js";
 import { registrar } from "../lib/log.js";
 import { borrarAdjunto, guardarImagen, imagenParaIa, MIMES_IMAGEN } from "../servicios/adjuntos.js";
 import { actualizarConfig, obtenerConfig, plantillasDe, renderizar } from "../servicios/configuracion.js";
@@ -208,12 +208,6 @@ async function textoConfirmacion(r: Recordatorio, conIntro = true): Promise<stri
 function convieneOfrecerPrevio(r: Recordatorio, esEvento: boolean): boolean {
   if (!esEvento || r.rrule || r.avisosPreviosMin.some((m) => m > 0)) return false;
   return (r.proximaInstancia ?? r.fechaHora).getTime() - Date.now() > HORAS_OFRECER_PREVIO * 3_600_000;
-}
-
-function fechaDe(iso: string | null | undefined): Date | null {
-  if (!iso) return null;
-  const d = DateTime.fromISO(iso, { zone: ahora().zone });
-  return d.isValid ? d.toJSDate() : null;
 }
 
 function textoMensaje(msg: WAMessage): string | null {
@@ -450,6 +444,13 @@ export class Procesador {
         if (elegida === 2) return this.rechazarBorrador(b.id, b.datos);
         return this.decir(frases.otraFecha(), { intencion: "falta_info" }); // El borrador queda: la fecha que diga lo usa.
       }
+      case "horaPasada": {
+        const fecha = a.fechas[elegida];
+        if (!fecha) return this.decir(frases.otraFecha(), { intencion: "falta_info" });
+        const interp = a.interpretacion as unknown as Interpretacion;
+        const recordatorios = interp.recordatorios.map((r) => ({ ...r, fecha_hora: fecha }));
+        return this.ejecutarSeguro({ ...interp, recordatorios }, { ocCitada: null, borrador: await borradorActivo(), msg: encuesta });
+      }
       case "elegir": {
         const recId = a.ids[elegida];
         if (!recId) return;
@@ -534,7 +535,7 @@ export class Procesador {
     // La boleta o el comprobante de uno de tus pagos del mes va a Pagos (no a recordatorios).
     if (a && !enGrupo() && (a.tipo === "comprobante" || (a.tipo === "factura" && a.pago_id))) return this.fotoDePago(a, adj.id);
     if (a) {
-      const fecha = fechaDe(a.propuesta_fecha_hora);
+      const fecha = fechaLocal(a.propuesta_fecha_hora);
       datosBorrador = {
         adjuntoId: adj.id,
         url,
@@ -558,7 +559,7 @@ export class Procesador {
   /** Boleta: anota el monto y el vencimiento del mes. Comprobante: pregunta si es ese pago (o cuál es) y lo marca con la foto. */
   private async fotoDePago(a: AnalisisFoto, adjuntoId: number) {
     const p = (await pagosPendientes()).find((i) => i.id === a.pago_id);
-    const fecha = fechaDe(a.fecha_evento);
+    const fecha = fechaLocal(a.fecha_evento);
     const fechaIso = fecha ? aLocal(fecha).toISODate() : null;
     if (a.tipo === "factura" && p) {
       const r = await actualizarPagoDelMes(p.id, { ...(a.monto_numero > 0 ? { monto: a.monto_numero } : {}), ...(fechaIso ? { vence: fechaIso } : {}) });
@@ -1052,7 +1053,7 @@ export class Procesador {
     }
     if (adjuntoId) await db.update(adjunto).set({ descripcionIa: a.resumen, datosExtraidos: { url, ...a } }).where(eq(adjunto.id, adjuntoId));
 
-    const fecha = fechaDe(a.propuesta_fecha_hora);
+    const fecha = fechaLocal(a.propuesta_fecha_hora);
     const futura = fecha && fecha.getTime() > Date.now() ? fecha : null;
     const descripcion = conLink(a.lugar ? `Lugar: ${a.lugar}` : null, url);
 
@@ -1136,6 +1137,24 @@ export class Procesador {
       if (err instanceof ErrorUsuario) return this.decir(err.message);
       throw err;
     }
+  }
+
+  /**
+   * La IA dio una hora que ya pasó: dice qué entendió (y queda en Logs, para ver por qué). Si esa hora de hoy todavía no
+   * pasó, pregunta con una encuesta: hoy, mañana u otra fecha.
+   */
+  private async horaPasada(i: Interpretacion, it: Interpretacion["recordatorios"][number], cantidad: number) {
+    const ya = ahora();
+    const cuando = aLocal(fechaLocal(it.fecha_hora)!);
+    await registrar("aviso", "bot", `La IA dio una hora que ya pasó para «${it.titulo}»`, { fecha_hora: it.fecha_hora, ahora: ya.toISO() });
+    const entendi = `Entendí *${formatearCuando(cuando.toJSDate(), ya)}*, que ya pasó.`;
+    const hoy = ya.set({ hour: cuando.hour, minute: cuando.minute, second: 0, millisecond: 0 });
+    if (cantidad > 1 || hoy <= ya) return this.decir(`${entendi} ¿Para cuándo te lo pongo?`, { intencion: "falta_info" });
+    const hora = cuando.toFormat("HH:mm");
+    const fechas = [hoy, hoy.plus({ days: 1 })].map((d) => d.toISO()!);
+    const accion = { tipo: "horaPasada" as const, interpretacion: i as unknown as Record<string, unknown>, fechas };
+    if (await this.encuesta(`${entendi} ¿Cuándo te lo pongo?`, [`🕐 Hoy a las ${hora}`, `📅 Mañana a las ${hora}`, "✏️ Otra fecha"], accion)) return;
+    return this.decir(`${entendi} ¿Te lo pongo hoy a las ${hora} o mañana a las ${hora}?`, { intencion: "falta_info" });
   }
 
   /** Marca el aviso como hecho en silencio: sin mensaje, solo una reacción ✅ (queda en el historial). */
@@ -1269,10 +1288,11 @@ export class Procesador {
   private async ejecutar(i: Interpretacion, ctx: Ctx) {
     switch (i.intencion) {
       case "crear_recordatorio": {
-        const items = i.recordatorios.filter((r) => r.titulo && fechaDe(r.fecha_hora));
+        const items = i.recordatorios.filter((r) => r.titulo && fechaLocal(r.fecha_hora));
         if (i.falta_info || !items.length) return this.decir(i.respuesta ?? "¿Para cuándo te lo recuerdo? 🗓️", { intencion: "falta_info" });
         // Una hora que ya pasó no va a sonar nunca: se pregunta en vez de agendarla.
-        if (items.some((it) => !it.recurrencia && fechaDe(it.fecha_hora)! <= new Date())) return this.decir(frases.horaPasada(), { intencion: "falta_info" });
+        const pasada = items.find((it) => !it.recurrencia && fechaLocal(it.fecha_hora)! <= new Date());
+        if (pasada) return this.horaPasada(i, pasada, items.length);
         const respuestas: string[] = [];
         const creados: number[] = [];
         let ofrecer = false;
@@ -1283,7 +1303,7 @@ export class Procesador {
             chat: chat(),
             titulo: it.titulo!,
             descripcion: conLink(it.descripcion, link),
-            fechaHora: fechaDe(it.fecha_hora)!,
+            fechaHora: fechaLocal(it.fecha_hora)!,
             rrule: it.recurrencia,
             avisosPreviosMin: it.avisos_previos_min ?? [],
             origen: link ? "enlace" : conFoto ? "foto" : "whatsapp",
@@ -1308,8 +1328,8 @@ export class Procesador {
         if (ctx.borrador) return this.rechazarBorrador(ctx.borrador.id, ctx.borrador.datos);
         return this.decir(frases.rechazado());
       case "listar": {
-        const desde = fechaDe(i.listar_desde);
-        const hasta = fechaDe(i.listar_hasta);
+        const desde = fechaLocal(i.listar_desde);
+        const hasta = fechaLocal(i.listar_hasta);
         if (!desde && !hasta) return this.decir(await textoTodos(chat()), { intencion: "listar" });
         return this.decir(await textoListado(listarRango(desde, hasta), chat()), { intencion: "listar" });
       }
@@ -1321,7 +1341,7 @@ export class Procesador {
         return this.confirmar(oc.id, ctx.msg);
       }
       case "posponer": {
-        const hasta = fechaDe(i.posponer_hasta) ?? (i.posponer_minutos ? new Date(Date.now() + i.posponer_minutos * 60_000) : null);
+        const hasta = fechaLocal(i.posponer_hasta) ?? (i.posponer_minutos ? new Date(Date.now() + i.posponer_minutos * 60_000) : null);
         if (!hasta || hasta.getTime() <= Date.now()) return this.decir(i.respuesta ?? "¿Para cuándo lo pospongo?");
         let oc: Pick<Ocurrencia, "id"> | null = ctx.ocCitada ? { id: ctx.ocCitada } : null;
         if (!oc && i.recordatorio_ids.length === 1)
@@ -1345,7 +1365,7 @@ export class Procesador {
         const cambios: Partial<DatosRecordatorio> = {};
         if (c.titulo) cambios.titulo = c.titulo;
         if (c.descripcion) cambios.descripcion = c.descripcion;
-        const f = fechaDe(c.fecha_hora);
+        const f = fechaLocal(c.fecha_hora);
         if (f) cambios.fechaHora = f;
         if (c.recurrencia) cambios.rrule = c.recurrencia;
         if (c.quitar_recurrencia) cambios.rrule = null;

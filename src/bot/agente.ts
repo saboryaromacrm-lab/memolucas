@@ -3,7 +3,7 @@ import type { BetaToolResultContentBlockParam } from "@anthropic-ai/sdk/resource
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import type { Canal } from "../db/schema.js";
-import { ahora, aLocal, hoyIso, zona } from "../lib/fechas.js";
+import { ahora, aLocal, fechaLocal, hoyIso, zona } from "../lib/fechas.js";
 import { normalizar, plata } from "../lib/textos.js";
 import { obtenerConfig } from "../servicios/configuracion.js";
 import { listarRango } from "./rangos.js";
@@ -103,9 +103,10 @@ async function conTuWhatsapp(fn: () => Promise<unknown>): Promise<string> {
 const mensajesParaLeer = (ms: MensajeLeido[], conChat: boolean) =>
   ms.map((m) => ({ ...(conChat ? { chat: m.chat, chat_jid: m.chatJid } : {}), fecha: aLocal(m.fecha).toFormat("dd/MM HH:mm"), de: m.de, texto: m.texto }));
 
+/** La fecha que arma la IA, en tu hora local (aunque haya escrito otra zona). */
 const fecha = (iso: string) => {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) throw new ErrorUsuario(`Fecha inválida: ${iso}`);
+  const d = fechaLocal(iso);
+  if (!d) throw new ErrorUsuario(`Fecha inválida: ${iso}`);
   return d;
 };
 

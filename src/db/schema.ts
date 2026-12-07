@@ -715,6 +715,8 @@ export type AccionEncuesta =
   | { tipo: "aviso"; ocurrenciaId: number }
   | { tipo: "propuesta"; borradorId: number }
   | { tipo: "elegir"; ids: number[]; interpretacion: Record<string, unknown> }
+  /** "Entendí … que ya pasó": hoy o mañana a esa hora (fechas, en el orden de las opciones) u otra fecha. */
+  | { tipo: "horaPasada"; interpretacion: Record<string, unknown>; fechas: string[] }
   | { tipo: "suscripcion"; suscripcionId: number }
   /** "¿Es el ABL de Casa?" (foto de un comprobante): el borrador tiene el pago y la foto. */
   | { tipo: "pago"; borradorId: number }
