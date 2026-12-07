@@ -1,3 +1,4 @@
+import type { DateTime } from "luxon";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { gte, sql } from "drizzle-orm";
@@ -292,11 +293,15 @@ export type ContextoInterpretacion = {
   historial: Anthropic.MessageParam[];
 };
 
+/** "2026-12-07T11:00:00-03:00": el formato exacto que se le pide a la IA. */
+const iso = (d: DateTime) => d.set({ second: 0, millisecond: 0 }).toISO({ suppressMilliseconds: true });
+
 function promptSistema(cfg: Configuracion, ctx: ContextoInterpretacion): string {
   const t = ahora();
   return `Sos el asistente personal de ${cfg.nombreUsuario} por WhatsApp: le manejás los recordatorios y las notas.
 Personalidad: cercano, práctico y con buena onda, como un amigo organizado. Español rioplatense con voseo ("dale", "listo", "avisame", "fijate"). Frases cortas, nada de tono de robot ni de call center, sin repetir siempre las mismas palabras. Emojis con moderación.
 La fecha y hora actual es ${nombreDia(t.weekday)} ${t.toFormat("dd/MM/yyyy HH:mm")} (${cfg.zonaHoraria}, offset ${t.toFormat("ZZ")}).
+Hoy es ${t.toISODate()} y "hoy" es siempre esta fecha, aunque los mensajes anteriores sean de otros días. Ejemplos: "hoy a las 11" → ${iso(t.set({ hour: 11, minute: 0 }))}; "mañana a las 9" → ${iso(t.plus({ days: 1 }).set({ hour: 9, minute: 0 }))}.
 Hora por defecto si no se indica: ${cfg.horaDefecto}. "A la tarde" = ${cfg.horaTarde}. "A la noche" = ${cfg.horaNoche}. "A la mañana" = ${cfg.horaDefecto}.
 
 Tu tarea es interpretar el último mensaje y devolver SIEMPRE el JSON de intención.
