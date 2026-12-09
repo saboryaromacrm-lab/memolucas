@@ -199,6 +199,7 @@ export function ModalFijo({
   fijo,
   inicial,
   lugarInicial,
+  desdeInicial,
   config,
   onCerrar,
   onPropuesta,
@@ -207,6 +208,8 @@ export function ModalFijo({
   /** Lo que propuso la IA (para revisarlo). */
   inicial?: FijoPropuesto;
   lugarInicial?: number;
+  /** El primer mes al que corresponde, para uno nuevo (el que propuso el chat de Pagos). */
+  desdeInicial?: string;
   config: ConfigPagos;
   onCerrar: () => void;
   onPropuesta?: (f: FijoPropuesto) => void;
@@ -222,7 +225,7 @@ export function ModalFijo({
     /** De entrada sin vencimiento: muchos pagos no tienen fecha. */
     conVencimiento: base ? base.dia !== null : false,
     frecuencia: (base?.frecuencia ?? "mensual") as FrecuenciaPago,
-    desde: fijo?.desde ?? periodoActual(),
+    desde: fijo?.desde ?? desdeInicial ?? periodoActual(),
     desfase: String(base?.desfase ?? 0),
     cuenta: base?.cuenta ?? "",
     aviso: base?.avisoDias === null || base?.avisoDias === undefined ? "" : String(base.avisoDias),

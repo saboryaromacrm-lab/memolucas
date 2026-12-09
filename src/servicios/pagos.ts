@@ -908,6 +908,45 @@ export async function buscarPendientes(texto: string) {
   return elegidos.filter((i) => !i.fijoId || !elegidos.some((x) => x.fijoId === i.fijoId && (x.mesPago < i.mesPago || (x.mesPago === i.mesPago && x.periodo < i.periodo))));
 }
 
+/** Los pagos con esos ids, como se ven ahora (las tarjetas del chat de Pagos). Los que ya no están, no vienen. */
+export async function pagosPorId(ids: number[]) {
+  if (!ids.length) return [];
+  const [filas, cat] = await Promise.all([db.select().from(pagoMes).where(inArray(pagoMes.id, ids)), catalogos()]);
+  const hoy = hoyIso();
+  return ids.flatMap((id) => {
+    const r = filas.find((f) => f.id === id);
+    return r ? [aItem(r, cat, hoy)] : [];
+  });
+}
+
+/**
+ * Busca pagos por lo que dice el texto («alquiler express 1»: todas las palabras en el nombre, el lugar, la categoría,
+ * la cuenta o la observación) entre esos meses, por el mes al que corresponde o en que se paga. Antes arma esos meses
+ * (si son pocos), así aparece también lo que todavía no se abrió.
+ */
+export async function buscarPagos(texto: string, desde: string, hasta: string) {
+  const meses = Array.from({ length: 13 }, (_, k) => sumarMeses(desde, k)).filter((m) => m <= hasta);
+  if (meses.length <= 3) for (const m of meses) await prepararMes(m);
+  const palabras = normalizar(texto)
+    .split(/\s+/)
+    .filter((p) => p.length > 1 && !["de", "del", "la", "el", "los", "las", "en", "y", "a", "mes", "este", "pago", "pagar"].includes(p));
+  const [filas, cat] = await Promise.all([
+    db
+      .select()
+      .from(pagoMes)
+      .where(or(and(gte(pagoMes.periodo, desde), lte(pagoMes.periodo, hasta)), and(gte(pagoMes.mesPago, desde), lte(pagoMes.mesPago, hasta))))
+      .orderBy(asc(pagoMes.mesPago), asc(pagoMes.vence), asc(pagoMes.id)),
+    catalogos(),
+  ]);
+  const hoy = hoyIso();
+  return filas
+    .map((r) => aItem(r, cat, hoy))
+    .filter((i) => {
+      const donde = normalizar(`${i.nombre} ${i.lugar} ${i.partes.map((p) => p.lugar).join(" ")} ${i.categoria} ${i.cuenta} ${i.nota} ${i.notaConcepto}`);
+      return palabras.every((p) => donde.includes(p));
+    });
+}
+
 /** Lo pagado en un rango de meses de pago (para "¿cuánto pagué de luz este año?"), con el total. */
 export async function historialPagos(desde: string, hasta: string, buscar?: string) {
   const [filas, cat] = await Promise.all([filasDe(desde, hasta, "pago"), catalogos()]);

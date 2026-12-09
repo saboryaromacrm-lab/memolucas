@@ -658,7 +658,8 @@ export const ocurrencia = pgTable(
   ],
 );
 
-export type Canal = "whatsapp" | "panel";
+/** Dónde fue la charla: WhatsApp, el Asistente del panel o el chat de Pagos (cada una con su conversación). */
+export type Canal = "whatsapp" | "panel" | "pagos";
 /** Por qué no anda la IA cuando no depende del mensaje. */
 export type MotivoFallaIA = "sin_credito" | "clave" | "caido";
 
@@ -681,6 +682,8 @@ export const mensaje = pgTable(
     /** Dónde fue la charla: WhatsApp o el Asistente del panel (son conversaciones separadas). */
     canal: text("canal").$type<Canal>().notNull().default("whatsapp"),
     autor: text("autor"),
+    /** Chat de Pagos: los pagos que mostró la respuesta (se ven como tarjetas, con su estado de ahora). */
+    datos: jsonb("datos").$type<{ pagos?: number[] }>(),
     creadoEn: creadoEn(),
   },
   (t) => [index("mensaje_creado_idx").on(t.creadoEn), index("mensaje_wa_idx").on(t.waMessageId)],

@@ -1,15 +1,15 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, Ban, Check, FileText, MapPin, Paperclip, Pencil, Plus, RotateCcw, Sparkles, Trash2, Undo2, Wallet } from "lucide-react";
 import { ElegirForma } from "../componentes/FormasPago";
-import { SelectorMes, SelectorPor, usePorMes } from "../componentes/SelectorMes";
+import { SelectorMes, SelectorPor } from "../componentes/SelectorMes";
 import { Boton, Cargando, Deslizable, MenuAcciones, Modal, Vacio, useAccion } from "../componentes/ui";
 import { api, del, post, put } from "../lib/api";
 import { ahora } from "../lib/fechas";
 import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diaMes, nombreMes, plataTotales, soloMes } from "../lib/pagos";
 import { useSuscripciones } from "../lib/suscripciones";
-import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes } from "../lib/tipos";
+import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes, SueltoChat } from "../lib/tipos";
 import { CampoObservacion, ElegirCategoria } from "./PagosFijo";
 import { ModalDondeVa } from "./Suscripciones";
 import { useDatos } from "../lib/vivo";
@@ -24,13 +24,15 @@ const GRUPOS: { titulo: string; de: (i: ItemPago) => boolean; color?: string }[]
 ];
 const ETIQUETA_ORIGEN: Partial<Record<ItemPago["origen"], string>> = { suscripcion: "De Suscripciones", tarjeta: "De Tarjetas" };
 
+/** Un pago para traer a la vista (desde el chat): se resalta su fila. n: cambia en cada pedido (aunque sea el mismo). */
+export type Foco = { id: number; n: number };
+
 /**
  * El mes (lo que corresponde al mes o lo que se paga en el mes): el mes y «+ Pago» arriba, los totales, las alertas y
- * la lista con sus filtros.
+ * la lista con sus filtros. foco: el pago a resaltar (sin filtros, para que se vea).
  */
-export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string; onPeriodo: (p: string) => void; onConfigurar: () => void }) {
-  const [por, setPor] = usePorMes();
-  const { datos } = useDatos<MesPagos>(`/api/pagos/mes?periodo=${periodo}&por=${por.v}`, ["pagos", "suscripciones", "tarjetas"]);
+export function PagosMes({ periodo, onPeriodo, por, onPor, foco, onConfigurar }: { periodo: string; onPeriodo: (p: string) => void; por: PorMes; onPor: (p: PorMes) => void; foco: Foco | null; onConfigurar: () => void }) {
+  const { datos } = useDatos<MesPagos>(`/api/pagos/mes?periodo=${periodo}&por=${por}`, ["pagos", "suscripciones", "tarjetas"]);
   const config = useDatos<ConfigPagos>("/api/pagos/config", ["pagos", "tarjetas"]).datos;
   const [filtro, setFiltro] = useState<Filtro>({ tipo: "todos" });
   /** Con qué se pagó (solo lo pagado). */
@@ -44,6 +46,19 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
   const [analizando, setAnalizando] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const comprobante = useRef<HTMLInputElement>(null);
+  const [resaltado, setResaltado] = useState<number | null>(null);
+  // El pago que pidió el chat: sin filtros, se lleva a la vista y se resalta unos segundos.
+  const fila = foco && datos?.items.some((i) => i.id === foco.id) ? foco : null;
+  useEffect(() => {
+    if (!fila) return;
+    setFiltro({ tipo: "todos" });
+    setCategoria(null);
+    setConForma(null);
+    setResaltado(fila.id);
+    requestAnimationFrame(() => document.getElementById(`pago-${fila.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+    const t = setTimeout(() => setResaltado(null), 4000);
+    return () => clearTimeout(t);
+  }, [fila?.id, fila?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const [paraComprobante, setParaComprobante] = useState<ItemPago | null>(null);
   const accion = useAccion();
 
@@ -81,7 +96,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <SelectorMes periodo={periodo} onPeriodo={onPeriodo} />
-        <SelectorPor por={por.v} onPor={(v) => setPor({ v })} />
+        <SelectorPor por={por} onPor={onPor} />
         {datos.items.length > 0 && (
           <Boton chico icono={<Sparkles className="size-3.5" />} cargando={analizando} onClick={() => void analizar()} title="Usa la IA: cuesta unos centavos de dólar">
             {datos.analisis ? "Actualizar análisis" : "Pedir análisis"}
@@ -193,6 +208,7 @@ export function PagosMes({ periodo, onPeriodo, onConfigurar }: { periodo: string
                       key={i.id}
                       i={i}
                       por={datos.por}
+                      resaltado={resaltado === i.id}
                       parte={parteDe(i)}
                       onPagar={() => setPago({ i, corregir: false })}
                       acciones={[
@@ -249,12 +265,15 @@ function DondeVaDe({ id, onCerrar }: { id: number; onCerrar: () => void }) {
 
 /** parte: con el filtro de un lugar, lo que le toca a ese lugar de un pago repartido. */
 /** por: si el mes muestra lo que corresponde (lo de mes vencido dice cuándo se paga) o lo que se paga (de qué mes es). */
-function Fila({ i, por, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; parte?: PartePago; onPagar: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
+function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; resaltado: boolean; parte?: PartePago; onPagar: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
   const etiqueta = i.boleta !== null ? "Boleta" : ETIQUETA_ORIGEN[i.origen];
   const pendiente = i.estado === "pendiente" || i.estado === "parcial";
   return (
     // Celular: nombre y monto arriba; fecha, lugar y el botón abajo. Compu: todo en una fila.
-    <li className={`grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[3.5rem_1fr_9rem_9rem_11.5rem] ${i.vencido ? "bg-red-50/60" : ""}`}>
+    <li
+      id={`pago-${i.id}`}
+      className={`grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors sm:grid-cols-[3.5rem_1fr_9rem_9rem_11.5rem] ${resaltado ? "bg-amber-100 ring-2 ring-inset ring-amber-400" : i.vencido ? "bg-red-50/60" : ""}`}
+    >
       <div className={`hidden text-sm font-semibold sm:col-start-1 sm:row-start-1 sm:block ${i.vencido ? "text-red-600" : i.vence ? "text-slate-700" : "text-slate-400"}`}>{i.vence ? diaMes(i.vence) : "Sin vto."}</div>
       <div className="min-w-0 sm:col-start-2 sm:row-start-1">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -319,7 +338,7 @@ function Fila({ i, por, parte, onPagar, acciones }: { i: ItemPago; por: PorMes; 
  * Marcar pagado: con qué (la de siempre o la última, ya marcada), cuándo (hoy, se puede cambiar) y cuánto (lo que
  * falta; con menos queda en parte). corregir: un pago ya hecho, sin desmarcarlo (cambia la última parte).
  */
-function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: boolean; formas: FormaPago[]; onCerrar: () => void }) {
+export function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: boolean; formas: FormaPago[]; onCerrar: () => void }) {
   const hoy = ahora().toISODate()!;
   const ayer = ahora().minus({ days: 1 }).toISODate()!;
   const ultima = i.pagos.at(-1);
@@ -386,7 +405,7 @@ function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: b
   );
 }
 
-function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
+export function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
   const total = i.resumen?.total ?? i.monto;
   const [monto, setMonto] = useState(aCampo(total, true));
   const [vence, setVence] = useState(i.vence ?? "");
@@ -428,10 +447,15 @@ function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
   );
 }
 
-function ModalSuelto({ config, periodo, onCerrar }: { config: ConfigPagos; periodo: string; onCerrar: () => void }) {
+/** Anotar un pago de una vez. inicial: lo que propuso el chat de Pagos (para revisarlo y guardar). */
+export function ModalSuelto({ config, periodo, inicial, onCerrar }: { config: ConfigPagos; periodo: string; inicial?: SueltoChat; onCerrar: () => void }) {
   const hoy = ahora().toISODate()!;
-  const [f, setF] = useState({ nombre: "", lugarId: "general-personal", categoria: config.categorias.some((c) => c.nombre === "Otros") ? "Otros" : (config.categorias[0]?.nombre ?? "Otros"), monto: "", moneda: "ARS", fecha: hoy.startsWith(periodo) ? hoy : `${periodo}-01`, nota: "", pagado: true });
-  const [formaId, setFormaId] = useState<number | null>(null);
+  const [f, setF] = useState(() =>
+    inicial
+      ? { ...inicial, lugarId: inicial.lugarId ? String(inicial.lugarId) : `general-${inicial.tipo}`, monto: aCampo(inicial.monto, true) }
+      : { nombre: "", lugarId: "general-personal", categoria: config.categorias.some((c) => c.nombre === "Otros") ? "Otros" : (config.categorias[0]?.nombre ?? "Otros"), monto: "", moneda: "ARS", fecha: hoy.startsWith(periodo) ? hoy : `${periodo}-01`, nota: "", pagado: true },
+  );
+  const [formaId, setFormaId] = useState<number | null>(inicial?.formaId ?? null);
   const accion = useAccion();
   const campo = (k: keyof typeof f) => ({ value: String(f[k]), onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
   const n = aNumero(f.monto);

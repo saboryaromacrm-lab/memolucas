@@ -8,25 +8,23 @@ import { useDatos } from "../lib/vivo";
 import { filasDePropuesta, RevisionIa, type FilaIa } from "./PagosRevisionIa";
 
 /**
- * La IA de Pagos, arriba de todo: lo que escribís, dictás o pegás (una foto o un PDF) se arma contra lo que ya tenés
- * (conceptos, montos de uno o varios meses, lo pagado y lo suelto) y lo revisás antes de aplicarlo.
+ * Armar con la IA lo que escribiste o pegaste (una foto o un PDF) contra lo que ya tenés, para revisarlo antes de
+ * aplicarlo. La usan la IA de arriba de Pagos y el chat de Pagos (con el clip). armar devuelve si hay algo para revisar.
  */
-export function PagosIa() {
+export function useArmarConIa() {
   const config = useDatos<ConfigPagos>("/api/pagos/config", ["pagos", "tarjetas"]).datos;
-  const [texto, setTexto] = useState("");
-  const [archivo, setArchivo] = useState<File | null>(null);
   const [armando, setArmando] = useState(false);
   const [revision, setRevision] = useState<{ filas: FilaIa[]; totalImagen: number | null; mensaje: string; cargaId: number } | null>(null);
   const [mensaje, setMensaje] = useState("");
   const accion = useAccion();
 
-  const armar = async () => {
-    if (!config) return;
+  const armar = async (texto: string, archivo: File | null) => {
+    if (!config) return false;
     setArmando(true);
     setMensaje("");
     const r = await accion(async () => post<PropuestaPagos>("/api/pagos/ia/armar", { texto, archivo: archivo ? await archivoParaIa(archivo) : undefined }));
     setArmando(false);
-    if (!r) return;
+    if (!r) return false;
     const cargado = (id: number) => config.fijos.find((f) => f.id === id);
     const filas = filasDePropuesta({
       ...r,
@@ -38,12 +36,23 @@ export function PagosIa() {
     });
     if (filas.length) setRevision({ filas, totalImagen: r.totalImagen, mensaje: r.mensaje, cargaId: r.cargaId });
     else setMensaje(r.mensaje || "No encontré nada para cargar.");
+    return filas.length > 0;
   };
-  const listo = () => {
-    setRevision(null);
-    setTexto("");
-    setArchivo(null);
-  };
+  /** La revisión abierta (onListo: después de aplicarla). */
+  const ventana = (onListo: () => void) =>
+    revision && config ? <RevisionIa config={config} {...revision} onCerrar={() => setRevision(null)} onListo={() => (setRevision(null), onListo())} /> : null;
+  return { config, armar, armando, mensaje, ventana };
+}
+
+/**
+ * La IA de Pagos, arriba de todo: lo que escribís, dictás o pegás (una foto o un PDF) se arma contra lo que ya tenés
+ * (conceptos, montos de uno o varios meses, lo pagado y lo suelto) y lo revisás antes de aplicarlo.
+ */
+export function PagosIa() {
+  const { config, armar, armando, mensaje, ventana } = useArmarConIa();
+  const [texto, setTexto] = useState("");
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const accion = useAccion();
 
   return (
     <section className="mb-5 rounded-xl border border-teal-200 bg-gradient-to-br from-teal-50 to-white p-4">
@@ -75,12 +84,12 @@ export function PagosIa() {
         </details>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <Boton variante="primario" icono={<Sparkles className="size-4" />} cargando={armando} disabled={!config || (texto.trim().length < 3 && !archivo)} onClick={() => void armar()}>
+        <Boton variante="primario" icono={<Sparkles className="size-4" />} cargando={armando} disabled={!config || (texto.trim().length < 3 && !archivo)} onClick={() => void armar(texto, archivo)}>
           Armar con IA
         </Boton>
         {mensaje && <p className="text-sm text-amber-700">{mensaje}</p>}
       </div>
-      {revision && config && <RevisionIa config={config} {...revision} onCerrar={() => setRevision(null)} onListo={listo} />}
+      {ventana(() => (setTexto(""), setArchivo(null)))}
     </section>
   );
 }
