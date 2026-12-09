@@ -39,7 +39,7 @@ const Fecha = z.string().describe("ISO 8601 con offset, ej. 2026-11-24T09:00:00-
 
 /** Lo que devuelve cada herramienta: JSON, o el error explicado (para que el modelo se lo diga al usuario). */
 /** Un pago, corto, para el asistente. */
-const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago" | "resumen"> & { vencido?: boolean }) => ({
+export const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago" | "resumen"> & { vencido?: boolean }) => ({
   id: i.id,
   pago: `${i.nombre} · ${i.lugar}`,
   // Lo de mes vencido: a qué mes corresponde (el F-931 de octubre que se paga en noviembre).
@@ -55,6 +55,9 @@ const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "mo
   ...(i.resumen?.enSuscripciones ? { totalDelResumen: i.resumen.total, pagadoDelResumen: i.resumen.pagado, yaEnSuscripciones: i.resumen.enSuscripciones } : {}),
 });
 
+/** El asistente general: por WhatsApp o en el panel (Pagos tiene su propio chat). */
+type CanalAsistente = Exclude<Canal, "pagos">;
+
 /** Por WhatsApp, el pago al que le falta la forma: después de la respuesta va la encuesta para elegirla. */
 export type PedidoForma = { registroId: number; monto: number; fecha: string | null };
 /** Lo que una herramienta deja para hacer después de la respuesta. */
@@ -62,7 +65,7 @@ type Despues = { pedirForma?: PedidoForma };
 
 const textoFormas = async () => (await formasActivas()).map((f) => f.nombre).join(", ");
 
-async function seguro(fn: () => Promise<unknown>): Promise<string> {
+export async function seguro(fn: () => Promise<unknown>): Promise<string> {
   try {
     const r = await fn();
     return typeof r === "string" ? r : JSON.stringify(r);
@@ -125,7 +128,7 @@ async function videoResumido(url: string) {
   }
 }
 
-function herramientas(origen: Canal, despues: Despues) {
+function herramientas(origen: CanalAsistente, despues: Despues) {
   return [
     betaZodTool({
       name: "ver_agenda",
@@ -557,11 +560,30 @@ export const textoTope = (tope: number) =>
  * que cita al responder por WhatsApp (sigue ese hilo).
  * Devuelve { tope } si se llegó al tope de gasto de IA del mes.
  */
-export async function preguntarAlAgente(texto: string, origen: Canal, sinMensajeId?: number, cita?: string | null): Promise<RespuestaAgente> {
+export async function preguntarAlAgente(texto: string, origen: CanalAsistente, sinMensajeId?: number, cita?: string | null): Promise<RespuestaAgente> {
+  const cfg = await obtenerConfig();
+  const despues: Despues = {};
+  const r = await correrAgente({
+    sistema: sistema(cfg.nombreUsuario),
+    herramientas: [...herramientas(origen, despues), { type: "web_search_20260209", name: "web_search", max_uses: 3, user_location: { type: "approximate", country: "AR", timezone: zona() } }],
+    origen,
+    texto: `${cita ? `${cita}\n` : ""}${texto}`,
+    sinMensajeId,
+  });
+  return "tope" in r ? r : { ...r, ...despues };
+}
+
+/** Las herramientas que recibe Claude (las de la app y, si va, la búsqueda web). */
+export type Herramientas = Parameters<Anthropic["beta"]["messages"]["toolRunner"]>[0]["tools"];
+
+/**
+ * Corre el asistente con esas instrucciones y herramientas sobre la conversación de ese lado (origen), con la fecha y
+ * hora actual al principio del mensaje. Devuelve { tope } si se llegó al tope de gasto de IA del mes.
+ */
+export async function correrAgente(o: { sistema: string; herramientas: Herramientas; origen: Canal; texto: string; sinMensajeId?: number }): Promise<{ texto: string } | { tope: number }> {
   const cfg = await obtenerConfig();
   if ((await gastoDelMes()).costoUsd >= cfg.agenteTopeUsd) return { tope: cfg.agenteTopeUsd };
   const ya = ahora();
-  const despues: Despues = {};
   const runner = cliente(cfg).beta.messages.toolRunner({
     model: MODELO,
     max_tokens: 8000,
@@ -572,9 +594,9 @@ export async function preguntarAlAgente(texto: string, origen: Canal, sinMensaje
     fallbacks: "default",
     // Caché automática: herramientas, sistema y conversación se reusan entre mensajes.
     cache_control: { type: "ephemeral" },
-    system: sistema(cfg.nombreUsuario),
-    tools: [...herramientas(origen, despues), { type: "web_search_20260209", name: "web_search", max_uses: 3, user_location: { type: "approximate", country: "AR", timezone: zona() } }],
-    messages: [...(await historial(origen, sinMensajeId)), { role: "user", content: `[Ahora: ${ya.setLocale("es").toFormat("cccc dd/MM/yyyy HH:mm")} (${zona()})]\n${cita ? `${cita}\n` : ""}${texto}` }],
+    system: o.sistema,
+    tools: o.herramientas,
+    messages: [...(await historial(o.origen, o.sinMensajeId)), { role: "user", content: `[Ahora: ${ya.setLocale("es").toFormat("cccc dd/MM/yyyy HH:mm")} (${zona()})]\n${o.texto}` }],
   });
   let ultimo: Anthropic.Beta.BetaMessage | null = null;
   for await (const m of runner) {
@@ -584,5 +606,5 @@ export async function preguntarAlAgente(texto: string, origen: Canal, sinMensaje
   if (!ultimo) throw new ErrorIA("El asistente no respondió");
   if (ultimo.stop_reason === "refusal") return { texto: "Con eso no te puedo ayudar 🙏" };
   const respuesta = ultimo.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("").trim();
-  return { texto: respuesta || "Me enredé con eso 😅 ¿Me lo pedís de otra forma?", ...despues };
+  return { texto: respuesta || "Me enredé con eso 😅 ¿Me lo pedís de otra forma?" };
 }

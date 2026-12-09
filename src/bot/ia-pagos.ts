@@ -67,7 +67,7 @@ export const CAMPOS_FIJO = ["nombre", "alcance", "categoria", "monto", "variable
 export type CampoFijo = (typeof CAMPOS_FIJO)[number];
 
 // Texto libre (no enums): la IA a veces deja vacíos o escribe a su manera; se normaliza después.
-const Concepto = z.object({
+export const Concepto = z.object({
   alcance: z.string().describe('"lugar" (de un local o la casa), "repartido" (de varios locales a la vez) o "general" (sin lugar físico)'),
   lugar: z.string().describe('Con "lugar": el lugar tal cual figura en la lista, o el nombre de uno nuevo. Si no, ""'),
   tipo: z.string().describe('"negocio" o "personal": de qué es (para "general" y para un lugar nuevo)'),
@@ -173,7 +173,7 @@ function numeroDe(texto: string) {
 /** La categoría de tu lista con ese nombre (sin importar mayúsculas ni tildes); si no está, «Otros». */
 const categoriaDe = (categorias: string[], nombre: string) => categorias.find((c) => normalizar(c) === normalizar(nombre));
 
-const nuevoDesde = (p: z.infer<typeof Concepto>, lugares: Lugar[], formas: FormaPago[], categorias: string[]): FijoPropuesto => ({
+export const nuevoDesde = (p: z.infer<typeof Concepto>, lugares: Lugar[], formas: FormaPago[], categorias: string[]): FijoPropuesto => ({
   ...resolverAlcance(lugares, p.alcance, p.lugar, p.tipo, p.repartir_entre),
   nombre: p.nombre,
   categoria: categoriaDe(categorias, p.categoria) ?? "Otros",

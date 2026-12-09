@@ -6,8 +6,7 @@ import { mensaje } from "../../db/schema.js";
 import { preguntarAlAgente, textoTope } from "../../bot/agente.js";
 import { anotarFallaIA } from "../../bot/estado-ia.js";
 import { CAUSA_FALLA_IA, motivoFallaIA } from "../../bot/ia.js";
-import { ErrorAudio, transcribir } from "../../servicios/audio.js";
-import { obtenerConfig } from "../../servicios/configuracion.js";
+import { textoDeAudio } from "../../servicios/audio.js";
 import { registrarMensaje } from "../../servicios/mensajes.js";
 import { ErrorUsuario } from "../../servicios/recordatorios.js";
 
@@ -49,14 +48,7 @@ export const rutasAgente: FastifyPluginAsync = async (app) => {
   app.post("/agente/audio", async (req) => {
     const archivo = await req.file();
     if (!archivo) throw new ErrorUsuario("No llegó el audio.");
-    let texto: string;
-    try {
-      texto = await transcribir(await obtenerConfig(), await archivo.toBuffer(), archivo.mimetype);
-    } catch (err) {
-      if (err instanceof ErrorAudio) throw new ErrorUsuario(/falta/i.test(err.message) ? "Para hablarle falta la clave de Groq (Configuración → Audios)." : "No pude entender el audio.");
-      throw err;
-    }
-    if (!texto.trim()) throw new ErrorUsuario("No escuché nada en el audio.");
+    const texto = await textoDeAudio(await archivo.toBuffer(), archivo.mimetype);
     return { transcripcion: texto, respuesta: await conversar(texto, "audio") };
   });
 };

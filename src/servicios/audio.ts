@@ -1,6 +1,8 @@
 import type { Configuracion } from "../db/schema.js";
 import { entorno } from "../entorno.js";
 import { descifrar } from "../lib/cifrado.js";
+import { obtenerConfig } from "./configuracion.js";
+import { ErrorUsuario } from "./recordatorios.js";
 
 const URL_GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 
@@ -52,4 +54,17 @@ export async function probarGroq(cfg: Configuracion): Promise<{ ok: boolean; men
   } catch (err) {
     return { ok: false, mensaje: err instanceof Error ? err.message : String(err), ms: Date.now() - inicio };
   }
+}
+
+/** Un audio grabado en el panel, a texto (para preguntarle al asistente). Los errores, explicados. */
+export async function textoDeAudio(datos: Buffer, mime: string): Promise<string> {
+  let texto: string;
+  try {
+    texto = await transcribir(await obtenerConfig(), datos, mime);
+  } catch (err) {
+    if (err instanceof ErrorAudio) throw new ErrorUsuario(/falta/i.test(err.message) ? "Para hablarle falta la clave de Groq (Configuración → Audios)." : "No pude entender el audio.");
+    throw err;
+  }
+  if (!texto.trim()) throw new ErrorUsuario("No escuché nada en el audio.");
+  return texto;
 }

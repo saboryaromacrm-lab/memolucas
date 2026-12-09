@@ -1,0 +1,1 @@
+ALTER TABLE "mensaje" ADD COLUMN "datos" jsonb;

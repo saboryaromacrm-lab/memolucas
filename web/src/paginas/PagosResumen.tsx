@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { SelectorMes, SelectorPor, usePorMes } from "../componentes/SelectorMes";
+import { SelectorMes, SelectorPor } from "../componentes/SelectorMes";
 import { Cargando } from "../componentes/ui";
 import { plata } from "../lib/numeros";
 import { mesCorto, nombreMes, plataTotales, sumarMeses } from "../lib/pagos";
-import type { GrupoPagos, ResumenPagos } from "../lib/tipos";
+import type { GrupoPagos, PorMes, ResumenPagos } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
 
 /**
  * Resumen: los últimos 12 meses, el mes y el año por lugar, por categoría y por forma de pago, y el CSV para el
  * contador. De entrada por el mes al que corresponde cada pago (el gasto); también por el mes en que se paga.
  */
-export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriodo: (p: string) => void }) {
-  const [por, setPor] = usePorMes();
-  const { datos } = useDatos<ResumenPagos>(`/api/pagos/resumen?periodo=${periodo}&por=${por.v}`, ["pagos"]);
+export function PagosResumen({ periodo, onPeriodo, por, onPor }: { periodo: string; onPeriodo: (p: string) => void; por: PorMes; onPor: (p: PorMes) => void }) {
+  const { datos } = useDatos<ResumenPagos>(`/api/pagos/resumen?periodo=${periodo}&por=${por}`, ["pagos"]);
   const [desde, setDesde] = useState(sumarMeses(periodo, -2));
   const [hasta, setHasta] = useState(periodo);
   if (!datos) return <Cargando />;
@@ -24,9 +23,9 @@ export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriod
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <SelectorMes periodo={periodo} onPeriodo={onPeriodo} />
-        <SelectorPor por={por.v} onPor={(v) => setPor({ v })} />
+        <SelectorPor por={por} onPor={onPor} />
         <span className="text-xs text-slate-500">
-          {por.v === "corresponde" ? "Cada pago en el mes al que corresponde (el F-931 de octubre, en octubre, aunque se pague en noviembre)." : "Cada pago en el mes en que se paga."}
+          {por === "corresponde" ? "Cada pago en el mes al que corresponde (el F-931 de octubre, en octubre, aunque se pague en noviembre)." : "Cada pago en el mes en que se paga."}
         </span>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -38,7 +37,7 @@ export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriod
           </div>
         </div>
         <div className="tarjeta p-4">
-          <div className="text-xs font-medium text-slate-500">{por.v === "corresponde" ? "Ya pagado de lo del mes" : "Pagado en el mes"}</div>
+          <div className="text-xs font-medium text-slate-500">{por === "corresponde" ? "Ya pagado de lo del mes" : "Pagado en el mes"}</div>
           <div className="mt-1 text-xl font-semibold text-marca-oscuro">{plataTotales(datos.mes.pagado)}</div>
         </div>
         <div className="tarjeta p-4">
@@ -89,7 +88,7 @@ export function PagosResumen({ periodo, onPeriodo }: { periodo: string; onPeriod
               <input className="campo" type="month" value={hasta} onChange={(e) => setHasta(e.target.value)} />
             </label>
             <a
-              href={`/api/pagos/exportar?desde=${desde}&hasta=${hasta}&por=${por.v}`}
+              href={`/api/pagos/exportar?desde=${desde}&hasta=${hasta}&por=${por}`}
               className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-marca-oscuro px-3.5 text-sm font-medium text-white hover:bg-marca-profundo ${!desde || !hasta || desde > hasta ? "pointer-events-none opacity-50" : ""}`}
             >
               <Download className="size-4" /> Descargar CSV

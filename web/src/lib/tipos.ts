@@ -233,6 +233,22 @@ export type SuscripcionDelResumen = AlcanceDe & {
   /** Por qué no se va a tocar (la marcaste pagada a mano). */
   aviso: string | null;
 };
+/** Un pago de una vez que propone el chat de Pagos (se abre el formulario completado). */
+export type SueltoChat = { nombre: string; lugarId: number | null; tipo: TipoLugar; categoria: string; monto: number; moneda: "ARS" | "USD"; fecha: string; nota: string; pagado: boolean; formaId: number | null };
+/** Un cambio que propone el chat de Pagos, para confirmar con un botón. texto: qué hace. */
+export type PropuestaChat = { texto: string } & (
+  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null }
+  | { tipo: "monto"; pagoId: number; monto: number | null; vence: string | null; nota: string | null }
+  | { tipo: "omitir"; pagoId: number }
+  | { tipo: "concepto"; fijo: FijoPropuesto; desde: string }
+  | { tipo: "suelto"; suelto: SueltoChat }
+  | { tipo: "lePague"; personaId: number; monto: number; fecha: string; formaId: number }
+);
+/** Un mensaje del chat de Pagos: pagos, los ids de los pagos que mostró (tarjetas). */
+export type MensajeChatPagos = { id: number; direccion: "entrante" | "saliente"; texto: string; creadoEn: string; pagos: number[] };
+/** Lo que vuelve al preguntarle al chat de Pagos. items: los pagos de las tarjetas y de lo propuesto, como están ahora. */
+export type RespuestaChatPagos = { id: number; respuesta: string; pagos: number[]; propuestas: PropuestaChat[]; items: ItemPago[]; transcripcion?: string };
+
 /** Lo que pasó a Pagos: cuántas y las que no se tocaron. */
 export type PasadasAPagos = { pasadas: number; avisos: string[] };
 /** Con qué tarjeta parece pagarse una suscripción (aparece en sus débitos). */

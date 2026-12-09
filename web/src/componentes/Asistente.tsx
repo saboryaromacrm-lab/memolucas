@@ -9,12 +9,12 @@ import { useDatos } from "../lib/vivo";
 type Mensaje = { id: number; direccion: "entrante" | "saliente"; texto: string; creadoEn: string };
 
 /** Cuando el asistente solo confirma lo que hizo, contesta con un emoji (en WhatsApp va como reacción). */
-const SOLO_EMOJI = /^\p{Extended_Pictographic}\uFE0F?$/u;
+export const SOLO_EMOJI = /^\p{Extended_Pictographic}\uFE0F?$/u;
 
-const SE_PUEDE_GRABAR = typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+export const SE_PUEDE_GRABAR = typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 
 /** Grabar con el micrófono: empieza al tocar y termina al volver a tocar. */
-function useGrabador(onAudio: (audio: Blob) => void) {
+export function useGrabador(onAudio: (audio: Blob) => void) {
   const [grabando, setGrabando] = useState(false);
   const grabador = useRef<MediaRecorder | null>(null);
   const alternar = async () => {
