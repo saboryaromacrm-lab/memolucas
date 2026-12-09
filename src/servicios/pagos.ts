@@ -908,6 +908,16 @@ export async function buscarPendientes(texto: string) {
   return elegidos.filter((i) => !i.fijoId || !elegidos.some((x) => x.fijoId === i.fijoId && (x.mesPago < i.mesPago || (x.mesPago === i.mesPago && x.periodo < i.periodo))));
 }
 
+/** Los pagos de un concepto que corresponden a ese mes (los arma si todavía no están): el de un concepto recién creado. */
+export async function pagosDelFijo(fijoId: number, periodo: string) {
+  await prepararCorresponde(periodo);
+  const filas = await db
+    .select({ id: pagoMes.id })
+    .from(pagoMes)
+    .where(and(eq(pagoMes.fijoId, fijoId), eq(pagoMes.periodo, periodo)));
+  return filas.map((f) => f.id);
+}
+
 /** Los pagos con esos ids, como se ven ahora (las tarjetas del chat de Pagos). Los que ya no están, no vienen. */
 export async function pagosPorId(ids: number[]) {
   if (!ids.length) return [];

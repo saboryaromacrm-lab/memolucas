@@ -244,10 +244,12 @@ export type PropuestaChat = { texto: string } & (
   | { tipo: "suelto"; suelto: SueltoChat }
   | { tipo: "lePague"; personaId: number; monto: number; fecha: string; formaId: number }
 );
-/** Un mensaje del chat de Pagos: pagos, los ids de los pagos que mostró (tarjetas). */
-export type MensajeChatPagos = { id: number; direccion: "entrante" | "saliente"; texto: string; creadoEn: string; pagos: number[] };
+/** Lo propuesto en una respuesta del chat de Pagos y si ya se hizo. */
+export type PropuestaHecha = PropuestaChat & { hecha: boolean };
+/** Un mensaje del chat de Pagos: pagos, los ids de los pagos que mostró (tarjetas); propuestas, lo que propuso. */
+export type MensajeChatPagos = { id: number; direccion: "entrante" | "saliente"; texto: string; creadoEn: string; pagos: number[]; propuestas: PropuestaHecha[] };
 /** Lo que vuelve al preguntarle al chat de Pagos. items: los pagos de las tarjetas y de lo propuesto, como están ahora. */
-export type RespuestaChatPagos = { id: number; respuesta: string; pagos: number[]; propuestas: PropuestaChat[]; items: ItemPago[]; transcripcion?: string };
+export type RespuestaChatPagos = { id: number; respuesta: string; pagos: number[]; propuestas: PropuestaHecha[]; items: ItemPago[]; transcripcion?: string };
 
 /** Lo que pasó a Pagos: cuántas y las que no se tocaron. */
 export type PasadasAPagos = { pasadas: number; avisos: string[] };

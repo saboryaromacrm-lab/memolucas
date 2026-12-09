@@ -12,6 +12,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { proto } from "baileys";
+import type { PropuestaChat } from "../bot/agente-pagos.js";
 
 const ts = (nombre: string) => timestamp(nombre, { withTimezone: true });
 const creadoEn = () => ts("creado_en").notNull().defaultNow();
@@ -682,8 +683,11 @@ export const mensaje = pgTable(
     /** Dónde fue la charla: WhatsApp o el Asistente del panel (son conversaciones separadas). */
     canal: text("canal").$type<Canal>().notNull().default("whatsapp"),
     autor: text("autor"),
-    /** Chat de Pagos: los pagos que mostró la respuesta (se ven como tarjetas, con su estado de ahora). */
-    datos: jsonb("datos").$type<{ pagos?: number[] }>(),
+    /**
+     * Chat de Pagos: los pagos que mostró la respuesta (se ven como tarjetas, con su estado de ahora) y los cambios
+     * que propuso, con si ya se hicieron.
+     */
+    datos: jsonb("datos").$type<{ pagos?: number[]; propuestas?: (PropuestaChat & { hecha?: boolean })[] }>(),
     creadoEn: creadoEn(),
   },
   (t) => [index("mensaje_creado_idx").on(t.creadoEn), index("mensaje_wa_idx").on(t.waMessageId)],

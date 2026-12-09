@@ -203,6 +203,7 @@ export function ModalFijo({
   config,
   onCerrar,
   onPropuesta,
+  onGuardado,
 }: {
   fijo: FijoPago | null;
   /** Lo que propuso la IA (para revisarlo). */
@@ -213,6 +214,8 @@ export function ModalFijo({
   config: ConfigPagos;
   onCerrar: () => void;
   onPropuesta?: (f: FijoPropuesto) => void;
+  /** Ya se creó (uno nuevo): el chat de Pagos lo deja asentado. */
+  onGuardado?: (f: FijoPropuesto & { id: number; desde: string }) => void;
 }) {
   const base: FijoPropuesto | FijoPago | null = fijo ?? inicial ?? null;
   const [f, setF] = useState({
@@ -261,7 +264,10 @@ export function ModalFijo({
       // El lugar nuevo se crea primero.
       const lugarId = armado.lugarNuevo ? (await post<LugarPago>("/api/pagos/lugares", armado.lugarNuevo)).id : armado.lugarId;
       const cuerpo = { ...armado, lugarId, desde: f.desde };
-      return fijo ? put(`/api/pagos/fijos/${fijo.id}`, cuerpo) : post("/api/pagos/fijos", cuerpo);
+      if (fijo) return put(`/api/pagos/fijos/${fijo.id}`, cuerpo);
+      const { id } = await post<{ id: number }>("/api/pagos/fijos", cuerpo);
+      onGuardado?.({ ...cuerpo, id });
+      return { id };
     }, fijo ? "Guardado" : "Pago agregado");
     if (ok) onCerrar();
   };

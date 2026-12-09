@@ -6,16 +6,37 @@ import { Boton, useAccion, useAviso } from "../componentes/ui";
 import { api, del, post, put } from "../lib/api";
 import { hora } from "../lib/fechas";
 import { plata } from "../lib/numeros";
-import { soloMes } from "../lib/pagos";
-import type { FijoPropuesto, ItemPago, MensajeChatPagos, PorMes, PropuestaChat, RespuestaChatPagos, SueltoChat } from "../lib/tipos";
+import { diaMes, nombreMes, soloMes } from "../lib/pagos";
+import type { ConfigPagos, FijoPropuesto, ItemPago, MensajeChatPagos, PorMes, PropuestaChat, RespuestaChatPagos, SueltoChat } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
 import { ModalFijo } from "./PagosFijo";
 import { useArmarConIa } from "./PagosIa";
-import { ModalDelMes, ModalPago, ModalSuelto } from "./PagosMes";
+import { faltaDe, ModalDelMes, ModalPago, ModalSuelto, type CambiosDelMes } from "./PagosMes";
 
 type Conversacion = { mensajes: MensajeChatPagos[]; items: ItemPago[] };
-/** Lo propuesto en cada respuesta (por id del mensaje) y si ya se confirmó. */
-type Propuestas = Record<number, { p: PropuestaChat; hecha: boolean }[]>;
+/** De qué propuesta salió lo que se está haciendo (al guardarlo queda «Hecho»). */
+type DePropuesta = { mensajeId: number; indice: number };
+/** Lo que se hizo desde el chat, para dejarlo asentado: el texto, los pagos a mostrar y la propuesta que se hizo. */
+type Hecho = { texto: string; pagos?: number[]; fijo?: { id: number; periodo: string }; propuesta?: DePropuesta };
+
+// Los textos de lo que se hizo (se guardan en la conversación y la IA los ve en la próxima pregunta).
+const cual = (i: ItemPago) => `*${i.nombre} · ${i.lugar}*`;
+const textoPagado = (i: ItemPago, monto: number, forma: string | undefined, parte: boolean) =>
+  `✅ Listo: ${parte ? "anoté un pago en parte de" : "marqué pagado"} ${cual(i)} (${soloMes(i.periodo)}): ${plata(monto, i.moneda)}${forma ? ` con ${forma}` : ""}.`;
+/** null: no cambió nada. */
+function textoDelMes(i: ItemPago, c: CambiosDelMes) {
+  const partes = [
+    c.monto !== undefined && `monto ${plata(c.monto, i.moneda)}`,
+    c.vence !== undefined && (c.vence ? `vence el ${diaMes(c.vence)}` : "sin vencimiento"),
+    c.nota !== undefined && (c.nota.trim() ? `observación «${c.nota.trim()}»` : "sin observación"),
+  ].filter(Boolean);
+  return partes.length ? `✅ Listo: actualicé ${cual(i)} (${soloMes(i.periodo)}): ${partes.join(", ")}.` : null;
+}
+const textoSuelto = (i: ItemPago) => `✅ Listo: anoté ${cual(i)}: ${plata(i.monto, i.moneda)}${i.estado === "pagado" ? ", ya pagado" : ", por pagar"}.`;
+function textoConcepto(f: FijoPropuesto & { desde: string }, config: ConfigPagos) {
+  const lugar = f.lugarNuevo?.nombre ?? config.lugares.find((l) => l.id === f.lugarId)?.nombre;
+  return `✅ Listo: creé el concepto *${f.nombre}${lugar ? ` · ${lugar}` : ""}*${f.monto ? ` (${plata(f.monto, f.moneda)})` : ""}, desde ${nombreMes(f.desde).toLowerCase()}.`;
+}
 
 const ESTADO: Record<ItemPago["estado"], [string, string]> = {
   pendiente: ["Por pagar", "bg-slate-100 text-slate-600"],
@@ -34,33 +55,30 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
   const ia = useArmarConIa();
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState<string | null>(null);
-  const [propuestas, setPropuestas] = useState<Propuestas>({});
-  /** Los pagos que vinieron con las respuestas (los de lo propuesto no están en la conversación guardada). */
-  const [recibidos, setRecibidos] = useState<ItemPago[]>([]);
-  const [pagar, setPagar] = useState<ItemPago | null>(null);
+  const [pagar, setPagar] = useState<{ i: ItemPago; de?: DePropuesta } | null>(null);
   const [editar, setEditar] = useState<ItemPago | null>(null);
-  const [concepto, setConcepto] = useState<{ fijo: FijoPropuesto; desde: string } | null>(null);
-  const [suelto, setSuelto] = useState<SueltoChat | null>(null);
+  const [concepto, setConcepto] = useState<{ fijo: FijoPropuesto; desde: string; de: DePropuesta } | null>(null);
+  const [suelto, setSuelto] = useState<{ s: SueltoChat; de: DePropuesta } | null>(null);
   const archivo = useRef<HTMLInputElement>(null);
   const final = useRef<HTMLDivElement>(null);
   const accion = useAccion();
   const avisar = useAviso();
 
   const mensajes = datos?.mensajes ?? [];
-  // Lo de la conversación guardada está al día (se actualiza solo); lo recibido, si no está ahí.
-  const items = new Map([...recibidos, ...(datos?.items ?? [])].map((i) => [i.id, i]));
+  const items = new Map((datos?.items ?? []).map((i) => [i.id, i]));
+  const forma = (id: number | null) => ia.config?.formas.find((f) => f.id === id)?.nombre;
   useEffect(() => {
     final.current?.scrollIntoView({ block: "end" });
   }, [mensajes.length, enviando]);
 
+  // La respuesta (con sus tarjetas y propuestas) llega con la conversación, que se actualiza sola.
   const enviar = async (pedido: () => Promise<RespuestaChatPagos>, mostrar: string) => {
     setEnviando(mostrar);
-    const r = await accion(pedido);
+    await accion(pedido);
     setEnviando(null);
-    if (!r) return;
-    setRecibidos((rs) => [...r.items, ...rs.filter((x) => !r.items.some((i) => i.id === x.id))]);
-    if (r.propuestas.length) setPropuestas((ps) => ({ ...ps, [r.id]: r.propuestas.map((p) => ({ p, hecha: false })) }));
   };
+  /** Deja asentado en el chat lo que se hizo (sin preguntarle a la IA). */
+  const asentar = (h: Hecho) => void accion(() => post("/api/pagos/chat/hecho", h));
   const escribir = () => {
     const t = texto.trim();
     if (!t || enviando) return;
@@ -81,27 +99,32 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
   };
 
   /** Confirmar lo propuesto: lo simple se hace al toque; crear abre el formulario completado; sin forma, el cuadro Pagado. */
-  const confirmar = async (msgId: number, k: number, p: PropuestaChat) => {
-    const hecho = () => setPropuestas((ps) => ({ ...ps, [msgId]: ps[msgId].map((x, j) => (j === k ? { ...x, hecha: true } : x)) }));
-    if (p.tipo === "concepto") return setConcepto({ fijo: p.fijo, desde: p.desde });
-    if (p.tipo === "suelto") return setSuelto(p.suelto);
-    if (p.tipo === "pagar" && !p.formaId) {
-      const i = items.get(p.pagoId);
-      return i ? setPagar(i) : avisar("Ese pago ya no está.", "error");
+  const confirmar = async (de: DePropuesta, p: PropuestaChat) => {
+    if (p.tipo === "concepto") return setConcepto({ fijo: p.fijo, desde: p.desde, de });
+    if (p.tipo === "suelto") return setSuelto({ s: p.suelto, de });
+    if (p.tipo === "lePague") {
+      const ok = await accion(() => post(`/api/pagos/cuentas/${p.personaId}/pagos`, { monto: p.monto, fecha: p.fecha, formaId: p.formaId }), "Listo");
+      if (ok !== undefined) asentar({ texto: `✅ Listo: ${p.texto.charAt(0).toLowerCase()}${p.texto.slice(1)}.`, propuesta: de });
+      return;
     }
-    const ok = await accion(() => {
-      switch (p.tipo) {
-        case "pagar":
-          return post(`/api/pagos/${p.pagoId}/pagar`, { fecha: p.fecha, formaId: p.formaId, ...(p.monto !== null ? { monto: p.monto } : {}) });
-        case "monto":
-          return put(`/api/pagos/${p.pagoId}`, { ...(p.monto !== null ? { monto: p.monto } : {}), ...(p.vence ? { vence: p.vence } : {}), ...(p.nota !== null ? { nota: p.nota } : {}) });
-        case "omitir":
-          return post(`/api/pagos/${p.pagoId}/omitir`, { omitido: true });
-        case "lePague":
-          return post(`/api/pagos/cuentas/${p.personaId}/pagos`, { monto: p.monto, fecha: p.fecha, formaId: p.formaId });
-      }
-    }, "Listo");
-    if (ok !== undefined) hecho();
+    const i = items.get(p.pagoId);
+    if (!i) return avisar("Ese pago ya no está.", "error");
+    if (p.tipo === "pagar" && !p.formaId) return setPagar({ i, de });
+    let pedido: () => Promise<unknown>;
+    let texto: string;
+    if (p.tipo === "pagar") {
+      const monto = p.monto ?? faltaDe(i);
+      pedido = () => post(`/api/pagos/${i.id}/pagar`, { fecha: p.fecha, formaId: p.formaId, ...(p.monto !== null ? { monto: p.monto } : {}) });
+      texto = textoPagado(i, monto, forma(p.formaId), monto + 0.5 < faltaDe(i));
+    } else if (p.tipo === "monto") {
+      const cambios = { ...(p.monto !== null ? { monto: p.monto } : {}), ...(p.vence ? { vence: p.vence } : {}), ...(p.nota !== null ? { nota: p.nota } : {}) };
+      pedido = () => put(`/api/pagos/${i.id}`, cambios);
+      texto = textoDelMes(i, cambios) ?? `✅ Listo: ${cual(i)} quedó como estaba.`;
+    } else {
+      pedido = () => post(`/api/pagos/${i.id}/omitir`, { omitido: true });
+      texto = `✅ Listo: ${cual(i)} no se paga en ${soloMes(i.periodo)}.`;
+    }
+    if ((await accion(pedido, "Listo")) !== undefined) asentar({ texto, pagos: [i.id], propuesta: de });
   };
 
   return (
@@ -112,7 +135,7 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
         </h2>
         {mensajes.length > 0 && (
           <button
-            onClick={() => confirm("¿Empezar una conversación nueva? La de ahora se borra.") && void accion(() => del("/api/pagos/chat")).then(() => (setPropuestas({}), setRecibidos([])))}
+            onClick={() => confirm("¿Empezar una conversación nueva? La de ahora se borra.") && void accion(() => del("/api/pagos/chat"))}
             className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
           >
             <RotateCcw className="size-3.5" /> Nueva conversación
@@ -152,18 +175,18 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
             )}
             {m.pagos.flatMap((id) => {
               const i = items.get(id);
-              return i ? [<Tarjeta key={id} i={i} por={por} onPagar={() => setPagar(i)} onEditar={() => setEditar(i)} onVer={() => onVer(i)} />] : [];
+              return i ? [<Tarjeta key={id} i={i} por={por} onPagar={() => setPagar({ i })} onEditar={() => setEditar(i)} onVer={() => onVer(i)} />] : [];
             })}
-            {propuestas[m.id]?.map(({ p, hecha }, k) => (
+            {m.propuestas.map((p, k) => (
               <div key={k} className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-sm">
                 <div className="text-slate-800">{p.texto}</div>
                 <div className="mt-2 flex justify-end">
-                  {hecha ? (
+                  {p.hecha ? (
                     <span className="flex items-center gap-1 text-xs font-semibold text-marca-oscuro">
                       <Check className="size-3.5" /> Hecho
                     </span>
                   ) : (
-                    <Boton chico variante="primario" icono={<Check className="size-3.5" />} onClick={() => void confirmar(m.id, k, p)}>
+                    <Boton chico variante="primario" icono={<Check className="size-3.5" />} onClick={() => void confirmar({ mensajeId: m.id, indice: k }, p)}>
                       {p.tipo === "concepto" || p.tipo === "suelto" ? "Revisar y guardar" : p.tipo === "pagar" && !p.formaId ? "Elegir con qué y pagar" : "Confirmar"}
                     </Boton>
                   )}
@@ -238,10 +261,39 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
         </button>
       </div>
 
-      {pagar && ia.config && <ModalPago i={pagar} corregir={false} formas={ia.config.formas} onCerrar={() => setPagar(null)} />}
-      {editar && <ModalDelMes i={editar} onCerrar={() => setEditar(null)} />}
-      {concepto && ia.config && <ModalFijo fijo={null} inicial={concepto.fijo} desdeInicial={concepto.desde} config={ia.config} onCerrar={() => setConcepto(null)} />}
-      {suelto && ia.config && <ModalSuelto config={ia.config} periodo={periodo} inicial={suelto} onCerrar={() => setSuelto(null)} />}
+      {/* Al guardar, queda asentado en el chat; al cancelar, nada (la propuesta sigue). */}
+      {pagar && ia.config && (
+        <ModalPago
+          i={pagar.i}
+          corregir={false}
+          formas={ia.config.formas}
+          onCerrar={() => setPagar(null)}
+          onGuardado={(r) => asentar({ texto: textoPagado(pagar.i, r.monto, forma(r.formaId), r.parte), pagos: [pagar.i.id], propuesta: pagar.de })}
+        />
+      )}
+      {editar && (
+        <ModalDelMes
+          i={editar}
+          onCerrar={() => setEditar(null)}
+          onGuardado={(c) => {
+            const texto = textoDelMes(editar, c);
+            if (texto) asentar({ texto, pagos: [editar.id] });
+          }}
+        />
+      )}
+      {concepto && ia.config && (
+        <ModalFijo
+          fijo={null}
+          inicial={concepto.fijo}
+          desdeInicial={concepto.desde}
+          config={ia.config}
+          onCerrar={() => setConcepto(null)}
+          onGuardado={(f) => ia.config && asentar({ texto: textoConcepto(f, ia.config), fijo: { id: f.id, periodo: f.desde }, propuesta: concepto.de })}
+        />
+      )}
+      {suelto && ia.config && (
+        <ModalSuelto config={ia.config} periodo={periodo} inicial={suelto.s} onCerrar={() => setSuelto(null)} onGuardado={(i) => asentar({ texto: textoSuelto(i), pagos: [i.id], propuesta: suelto.de })} />
+      )}
       {ia.ventana(() => undefined)}
     </div>
   );
