@@ -10,7 +10,7 @@ import { CAUSA_FALLA_IA, motivoFallaIA } from "../../bot/ia.js";
 import { bus } from "../../lib/eventos.js";
 import { textoDeAudio } from "../../servicios/audio.js";
 import { registrarMensaje } from "../../servicios/mensajes.js";
-import { pagosPorId } from "../../servicios/pagos.js";
+import { pagosDelFijo, pagosPorId } from "../../servicios/pagos.js";
 import { ErrorUsuario } from "../../servicios/recordatorios.js";
 
 const VistaPedida = z.object({ periodo: z.string().regex(/^\d{4}-\d{2}$/), por: z.enum(["corresponde", "pago"]) });
@@ -35,10 +35,26 @@ async function conversar(texto: string, tipo: "texto" | "audio", vista: Vista) {
     const m = await registrarMensaje({ direccion: "saliente", texto: respuesta, chat: null, canal: "pagos", intencionDetectada: "agente_tope" });
     return { id: m.id, respuesta, pagos: [], propuestas: [], items: [] };
   }
-  const m = await registrarMensaje({ direccion: "saliente", texto: r.texto, chat: null, canal: "pagos", intencionDetectada: "pagos", datos: r.pagos.length ? { pagos: r.pagos } : null });
-  const ids = [...new Set([...r.pagos, ...r.propuestas.flatMap((p) => ("pagoId" in p ? [p.pagoId] : []))])];
-  return { id: m.id, respuesta: r.texto, pagos: r.pagos, propuestas: r.propuestas, items: await pagosPorId(ids) };
+  const datos = r.pagos.length || r.propuestas.length ? { pagos: r.pagos, propuestas: r.propuestas } : null;
+  const m = await registrarMensaje({ direccion: "saliente", texto: r.texto, chat: null, canal: "pagos", intencionDetectada: "pagos", datos });
+  return { id: m.id, respuesta: r.texto, pagos: r.pagos, propuestas: r.propuestas.map((p) => ({ ...p, hecha: false })), items: await pagosPorId(idsDe([{ datos }])) };
 }
+
+/** Los pagos que hay que mostrar de esos mensajes: los de sus tarjetas y los de lo que propusieron. */
+const idsDe = (ms: { datos: (typeof mensaje.$inferSelect)["datos"] }[]) => [
+  ...new Set(ms.flatMap(({ datos }) => [...(datos?.pagos ?? []), ...(datos?.propuestas ?? []).flatMap((p) => ("pagoId" in p ? [p.pagoId] : []))])),
+];
+
+const Hecho = z.object({
+  /** Lo que se hizo, para dejarlo asentado en el chat. */
+  texto: z.string().trim().min(1).max(1000),
+  /** Los pagos a mostrar como tarjetas. */
+  pagos: z.array(z.number().int().positive()).max(10).default([]),
+  /** Un concepto recién creado: se muestra su pago de ese mes. */
+  fijo: z.object({ id: z.number().int().positive(), periodo: z.string().regex(/^\d{4}-\d{2}$/) }).optional(),
+  /** La propuesta que se hizo (queda «Hecho»). */
+  propuesta: z.object({ mensajeId: z.number().int().positive(), indice: z.number().int().min(0) }).optional(),
+});
 
 /** El chat de la sección Pagos: su propia conversación, aparte del Asistente y de WhatsApp. */
 export const rutasPagosChat: FastifyPluginAsync = async (app) => {
@@ -50,8 +66,8 @@ export const rutasPagosChat: FastifyPluginAsync = async (app) => {
       .where(and(eq(mensaje.canal, "pagos"), isNotNull(mensaje.texto)))
       .orderBy(desc(mensaje.id))
       .limit(40);
-    const mensajes = filas.reverse().map(({ datos, ...m }) => ({ ...m, pagos: datos?.pagos ?? [] }));
-    return { mensajes, items: await pagosPorId([...new Set(mensajes.flatMap((m) => m.pagos))]) };
+    const mensajes = filas.reverse().map(({ datos, ...m }) => ({ ...m, pagos: datos?.pagos ?? [], propuestas: (datos?.propuestas ?? []).map((p) => ({ ...p, hecha: !!p.hecha })) }));
+    return { mensajes, items: await pagosPorId(idsDe(filas)) };
   });
 
   app.post("/pagos/chat", async (req) => {
@@ -70,6 +86,23 @@ export const rutasPagosChat: FastifyPluginAsync = async (app) => {
     const vista = VistaPedida.parse({ periodo: campo("periodo"), por: campo("por") });
     const texto = await textoDeAudio(await archivo.toBuffer(), archivo.mimetype);
     return { transcripcion: texto, ...(await conversar(texto, "audio", vista)) };
+  });
+
+  /**
+   * Lo que hiciste desde el chat (confirmar una propuesta, guardar el formulario que abrió, pagar o editar desde una
+   * tarjeta) queda asentado como un mensaje del chat, sin preguntarle a la IA. La propuesta queda «Hecho».
+   */
+  app.post("/pagos/chat/hecho", async (req) => {
+    const h = Hecho.parse(req.body);
+    if (h.propuesta) {
+      const { mensajeId, indice } = h.propuesta;
+      const [m] = await db.select({ datos: mensaje.datos }).from(mensaje).where(and(eq(mensaje.id, mensajeId), eq(mensaje.canal, "pagos")));
+      const propuestas = m?.datos?.propuestas;
+      if (propuestas?.[indice]) await db.update(mensaje).set({ datos: { ...m.datos, propuestas: propuestas.map((p, k) => (k === indice ? { ...p, hecha: true } : p)) } }).where(eq(mensaje.id, mensajeId));
+    }
+    const pagos = [...h.pagos, ...(h.fijo ? await pagosDelFijo(h.fijo.id, h.fijo.periodo) : [])];
+    const m = await registrarMensaje({ direccion: "saliente", texto: h.texto, chat: null, canal: "pagos", intencionDetectada: "pagos_hecho", datos: pagos.length ? { pagos } : null });
+    return { id: m.id };
   });
 
   /** «Nueva conversación»: arranca de cero. */

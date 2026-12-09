@@ -75,8 +75,8 @@ describe("chat de Pagos", () => {
     expect(r.pagos).toEqual([alquiler]);
     expect(r.items).toEqual([expect.objectContaining({ id: alquiler, estado: "pendiente" })]);
     expect(r.propuestas).toEqual([
-      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12" },
-      { tipo: "monto", pagoId: alquiler, monto: 700000, vence: null, nota: "Aumento de diciembre", texto: "Alquiler · Express 1 (diciembre 2026): monto $ 700.000,00, observación «Aumento de diciembre»" },
+      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12", hecha: false },
+      { tipo: "monto", pagoId: alquiler, monto: 700000, vence: null, nota: "Aumento de diciembre", texto: "Alquiler · Express 1 (diciembre 2026): monto $ 700.000,00, observación «Aumento de diciembre»", hecha: false },
       expect.objectContaining({ tipo: "concepto", desde: "2026-12", fijo: expect.objectContaining({ nombre: "Internet", alcance: "lugar", lugarId: express, categoria: "Servicios", monto: 25000, dia: 10, formaId: transferencia }) }),
       expect.objectContaining({ tipo: "suelto", suelto: expect.objectContaining({ nombre: "Plomero", lugarId: express, monto: 50000, pagado: true, formaId: transferencia }) }),
     ]);
@@ -109,11 +109,33 @@ describe("chat de Pagos", () => {
       ["saliente", [alquiler]],
     ]);
     expect(conversacion.items).toEqual([expect.objectContaining({ id: alquiler, estado: "pagado" })]);
+    expect(conversacion.mensajes[1].propuestas.map((p: { tipo: string; hecha: boolean }) => [p.tipo, p.hecha])).toEqual([
+      ["pagar", false],
+      ["monto", false],
+      ["concepto", false],
+      ["suelto", false],
+    ]);
+
+    // Lo que se hace desde el chat queda asentado (sin IA): la propuesta queda «Hecho» (aunque recargues) y se ve la tarjeta.
+    await api("POST", "pagos/chat/hecho", { texto: "✅ Listo: marqué pagado *Alquiler · Express 1*.", pagos: [alquiler], propuesta: { mensajeId: r.id, indice: 0 } });
+    const { id: internet } = await api("POST", "pagos/fijos", { ...r.propuestas[2].fijo, desde: "2026-12" });
+    await api("POST", "pagos/chat/hecho", { texto: "✅ Listo: creé el concepto *Internet · Express 1*.", fijo: { id: internet, periodo: "2026-12" }, propuesta: { mensajeId: r.id, indice: 2 } });
+    const asentado = await api("GET", "pagos/chat");
+    const pagoInternet = (await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items.find((i: { nombre: string }) => i.nombre === "Internet").id;
+    expect(asentado.mensajes.map((m: { direccion: string; texto: string; pagos: number[] }) => [m.direccion, m.texto.slice(0, 20), m.pagos])).toEqual([
+      ["entrante", "tengo que pagar el a", []],
+      ["saliente", "Acá está el alquiler", [alquiler]],
+      ["saliente", "✅ Listo: marqué paga", [alquiler]],
+      ["saliente", "✅ Listo: creé el con", [pagoInternet]],
+    ]);
+    expect(asentado.mensajes[1].propuestas.map((p: { hecha: boolean }) => p.hecha)).toEqual([true, false, true, false]);
+    expect(asentado.items.map((i: { id: number }) => i.id).sort()).toEqual([alquiler, pagoInternet].sort());
 
     // La siguiente pregunta lleva la conversación del chat de Pagos (y no la del Asistente).
     guion.mockReturnValueOnce({ llamadas: [], responder: () => "De nada 🙌" });
     await api("POST", "pagos/chat", { texto: "gracias", periodo: "2026-12", por: "pago" });
     expect(guion.mock.calls[1][0].messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(guion.mock.calls[1][0].messages[1].content).toContain("✅ Listo: creé el concepto *Internet · Express 1*.");
     expect((await api("GET", "agente")).length).toBe(0);
 
     // Nueva conversación: arranca de cero.

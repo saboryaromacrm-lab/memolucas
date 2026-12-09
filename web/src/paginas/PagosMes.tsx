@@ -255,7 +255,7 @@ function Cifra({ titulo, valor, detalle, color, children }: { titulo: string; va
 }
 
 /** Lo que falta pagarle: del resumen de una tarjeta, el total (aunque el mes no cuente lo que ya está en Suscripciones). */
-const faltaDe = (i: ItemPago) => (i.resumen ? Math.max(0, i.resumen.total - i.resumen.pagado) : i.falta);
+export const faltaDe = (i: ItemPago) => (i.resumen ? Math.max(0, i.resumen.total - i.resumen.pagado) : i.falta);
 
 /** La suscripción de un pago, para cambiar dónde va. */
 function DondeVaDe({ id, onCerrar }: { id: number; onCerrar: () => void }) {
@@ -338,7 +338,20 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
  * Marcar pagado: con qué (la de siempre o la última, ya marcada), cuándo (hoy, se puede cambiar) y cuánto (lo que
  * falta; con menos queda en parte). corregir: un pago ya hecho, sin desmarcarlo (cambia la última parte).
  */
-export function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corregir: boolean; formas: FormaPago[]; onCerrar: () => void }) {
+export function ModalPago({
+  i,
+  corregir,
+  formas,
+  onCerrar,
+  onGuardado,
+}: {
+  i: ItemPago;
+  corregir: boolean;
+  formas: FormaPago[];
+  onCerrar: () => void;
+  /** Ya se guardó (el chat de Pagos lo deja asentado). */
+  onGuardado?: (p: { monto: number; formaId: number; parte: boolean }) => void;
+}) {
   const hoy = ahora().toISODate()!;
   const ayer = ahora().minus({ days: 1 }).toISODate()!;
   const ultima = i.pagos.at(-1);
@@ -351,10 +364,13 @@ export function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corr
   const listo = n !== null && n > 0 && formaId !== null && !!fecha;
   const guardar = async () => {
     if (!listo) return;
+    const parte = !corregir && n + 0.5 < falta;
     const ok = corregir
       ? await accion(() => put(`/api/pagos/${i.id}/pago`, { monto: n, fecha, formaId }), "Pago corregido")
-      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId }), n + 0.5 < falta ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
-    if (ok) onCerrar();
+      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId }), parte ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
+    if (!ok) return;
+    onGuardado?.({ monto: n, formaId, parte });
+    onCerrar();
   };
   const atajo = (valor: string, texto: string) => (
     <button type="button" onClick={() => setFecha(valor)} className={`h-9 rounded-full border px-3 text-sm ${fecha === valor ? "border-marca-oscuro bg-marca-oscuro text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}>
@@ -405,7 +421,9 @@ export function ModalPago({ i, corregir, formas, onCerrar }: { i: ItemPago; corr
   );
 }
 
-export function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void }) {
+export type CambiosDelMes = { monto?: number; vence?: string | null; nota?: string };
+/** Lo de este mes. onGuardado: ya se guardó, con lo que cambió (el chat de Pagos lo deja asentado). */
+export function ModalDelMes({ i, onCerrar, onGuardado }: { i: ItemPago; onCerrar: () => void; onGuardado?: (c: CambiosDelMes) => void }) {
   const total = i.resumen?.total ?? i.monto;
   const [monto, setMonto] = useState(aCampo(total, true));
   const [vence, setVence] = useState(i.vence ?? "");
@@ -413,8 +431,10 @@ export function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void
   const accion = useAccion();
   const n = aNumero(monto);
   const guardar = async () => {
-    const cambios = { ...(n !== null && n !== total ? { monto: n } : {}), ...(vence !== (i.vence ?? "") ? { vence: vence || null } : {}), ...(nota !== i.nota ? { nota } : {}) };
-    if (await accion(() => put(`/api/pagos/${i.id}`, cambios), "Guardado")) onCerrar();
+    const cambios: CambiosDelMes = { ...(n !== null && n !== total ? { monto: n } : {}), ...(vence !== (i.vence ?? "") ? { vence: vence || null } : {}), ...(nota !== i.nota ? { nota } : {}) };
+    if (!(await accion(() => put(`/api/pagos/${i.id}`, cambios), "Guardado"))) return;
+    onGuardado?.(cambios);
+    onCerrar();
   };
   return (
     <Modal
@@ -448,7 +468,20 @@ export function ModalDelMes({ i, onCerrar }: { i: ItemPago; onCerrar: () => void
 }
 
 /** Anotar un pago de una vez. inicial: lo que propuso el chat de Pagos (para revisarlo y guardar). */
-export function ModalSuelto({ config, periodo, inicial, onCerrar }: { config: ConfigPagos; periodo: string; inicial?: SueltoChat; onCerrar: () => void }) {
+export function ModalSuelto({
+  config,
+  periodo,
+  inicial,
+  onCerrar,
+  onGuardado,
+}: {
+  config: ConfigPagos;
+  periodo: string;
+  inicial?: SueltoChat;
+  onCerrar: () => void;
+  /** Ya se guardó: el pago anotado (el chat de Pagos lo deja asentado). */
+  onGuardado?: (i: ItemPago) => void;
+}) {
   const hoy = ahora().toISODate()!;
   const [f, setF] = useState(() =>
     inicial
@@ -464,10 +497,12 @@ export function ModalSuelto({ config, periodo, inicial, onCerrar }: { config: Co
     // "general-personal" / "general-negocio": sin lugar físico.
     const general = f.lugarId.startsWith("general-");
     const ok = await accion(
-      () => post("/api/pagos", { ...f, monto: n, formaId, lugarId: general ? null : Number(f.lugarId), tipo: general ? f.lugarId.slice(8) : undefined }),
+      () => post<ItemPago>("/api/pagos", { ...f, monto: n, formaId, lugarId: general ? null : Number(f.lugarId), tipo: general ? f.lugarId.slice(8) : undefined }),
       "Pago anotado",
     );
-    if (ok) onCerrar();
+    if (!ok) return;
+    onGuardado?.(ok);
+    onCerrar();
   };
   return (
     <Modal
