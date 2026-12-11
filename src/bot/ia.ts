@@ -9,6 +9,8 @@ import { entorno } from "../entorno.js";
 import { descifrar } from "../lib/cifrado.js";
 import { ahora, nombreDia } from "../lib/fechas.js";
 import { registrar } from "../lib/log.js";
+import { obtenerConfig } from "../servicios/configuracion.js";
+import { ErrorUsuario } from "../servicios/recordatorios.js";
 
 export const MODELOS = [
   { id: "claude-haiku-5-5", nombre: "Claude Haiku 5.5", entrada: 0.1, salida: 0.5 },
@@ -93,6 +95,14 @@ export async function gastoDelMes() {
     .from(usoIa)
     .where(gte(usoIa.creadoEn, inicio));
   return { costoUsd: Number(fila.costo), llamadas: fila.llamadas, tokensEntrada: fila.entrada, tokensSalida: fila.salida };
+}
+
+/** La configuración, si no se llegó al tope de gasto de IA del mes (si se llegó, no se usa: igual que el asistente). */
+export async function conTope() {
+  const cfg = await obtenerConfig();
+  if (cfg.agenteTopeUsd > 0 && (await gastoDelMes()).costoUsd >= cfg.agenteTopeUsd)
+    throw new ErrorUsuario(`Llegaste al tope de IA de este mes (US$ ${cfg.agenteTopeUsd}). Lo podés subir en Configuración → IA.`);
+  return cfg;
 }
 
 const esfuerzoDe = (cfg: Configuracion): Esfuerzo =>

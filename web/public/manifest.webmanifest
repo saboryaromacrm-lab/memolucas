@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Memolucas",
   "short_name": "Memolucas",
-  "description": "Recordatorios por WhatsApp, notas y tu Bloc",
+  "description": "Recordatorios por WhatsApp, notas, documentos y tu Bloc",
   "lang": "es",
   "start_url": "/",
   "scope": "/",
@@ -32,12 +32,39 @@
       "type": "image/svg+xml"
     }
   ],
+  "share_target": {
+    "action": "/compartir",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "titulo",
+      "text": "texto",
+      "url": "url",
+      "files": [
+        {
+          "name": "archivos",
+          "accept": ["image/*", "application/pdf", "video/*", "audio/*", "*/*"]
+        }
+      ]
+    }
+  },
   "shortcuts": [
     {
       "name": "Bloc",
       "short_name": "Bloc",
       "description": "Abrir el Bloc",
       "url": "/bloc",
+      "icons": [
+        {
+          "src": "/icono-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Documentos",
+      "url": "/documentos",
       "icons": [
         {
           "src": "/icono-192.png",

@@ -14,6 +14,7 @@ import { avisarSuscripciones } from "./suscripciones.js";
 import { avisarCierres, avisarTarjetas } from "./tarjetas.js";
 import { actualizarYtDlp } from "./videos.js";
 import { purgarBloc } from "./bloc.js";
+import { avisarDocumentos, purgarDocumentos } from "./documentos.js";
 import { purgarCargas } from "./pagos-cargas.js";
 import { revisarIA } from "../bot/estado-ia.js";
 import { revisarCreditoIA } from "./credito-ia.js";
@@ -53,6 +54,7 @@ export async function barrer(): Promise<void> {
     await revisarIA();
     await revisarCreditoIA();
     await avisarPagos();
+    await avisarDocumentos();
     await mensajesDelMesPagos();
     await db.delete(borradorPendiente).where(lt(borradorPendiente.expiraEn, new Date()));
     ultimoBarrido = new Date();
@@ -65,7 +67,7 @@ export async function barrer(): Promise<void> {
 
 /**
  * Mantenimiento una vez por hora: recorta logs, borra los archivos sueltos, los mensajes de tu WhatsApp de más de
- * 7 días y lo que lleva 30 días en la papelera del Bloc, actualiza yt-dlp (una vez por día) y, si está activado, borra las fotos viejas.
+ * 7 días y lo que lleva 30 días en la papelera del Bloc y de Documentos, actualiza yt-dlp (una vez por día) y, si está activado, borra las fotos viejas.
  */
 async function mantenimiento() {
   await recortarLogs(500);
@@ -73,6 +75,7 @@ async function mantenimiento() {
   await purgarWa();
   await purgarBloc();
   await purgarCargas();
+  await purgarDocumentos();
   await actualizarYtDlp();
   const cfg = await obtenerConfig();
   if (!cfg.limpiezaFotosActiva) return;

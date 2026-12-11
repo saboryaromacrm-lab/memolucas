@@ -635,9 +635,11 @@ describe("bot", () => {
     expect(respuestas.at(-1)).toContain("Anotado: *Ferretería*");
   });
 
-  it("un PDF por privado avisa que las facturas ahora se cargan en el ERP", async () => {
+  it("un PDF por privado avisa que las facturas ahora se cargan en el ERP (y cómo guardarlo en Documentos)", async () => {
     await bot.procesar({ key: { id: "PDF1", remoteJid: YO }, message: { documentMessage: { mimetype: "application/pdf", fileName: "factura.pdf" } } });
-    expect(respuestas).toEqual(["🧾 Las facturas ahora se cargan en el ERP de Coffit: https://tiendacoffit.saboryaroma.com"]);
+    expect(respuestas).toEqual([
+      "🧾 Las facturas ahora se cargan en el ERP de Coffit: https://tiendacoffit.saboryaroma.com\n📁 Si es para guardarlo en Documentos, mandámelo con «guardalo en documentos».",
+    ]);
   });
 
   it("en el que era el grupo de compras, la primera foto recibe el aviso del ERP y después es un grupo normal", async () => {

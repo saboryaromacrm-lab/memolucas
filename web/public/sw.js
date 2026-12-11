@@ -1,6 +1,8 @@
 // Service worker mínimo: hace la app instalable y guarda la "cáscara" para abrir rápido.
 // Los datos (/api) siempre van a la red. Toda página se guarda como "/" (el panel, o el Bloc en su propia dirección).
 const CACHE = "memolucas-v3";
+// Lo que llega con «Compartir → Memolucas» (lo lee la página de Documentos y lo borra).
+const COMPARTIDO = "memolucas-compartido";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/icono.svg", "/manifest.webmanifest"])));
@@ -8,12 +10,29 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== COMPARTIDO).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
+// «Compartir → Memolucas» desde otra app (galería, WhatsApp, archivos): guarda lo recibido y abre Documentos.
+async function recibirCompartido(pedido) {
+  const datos = await pedido.formData();
+  const cache = await caches.open(COMPARTIDO);
+  await Promise.all((await cache.keys()).map((k) => cache.delete(k)));
+  let i = 0;
+  for (const f of datos.getAll("archivos")) {
+    if (typeof f === "string") continue;
+    const cabeceras = { "content-type": f.type || "application/octet-stream", "x-nombre": encodeURIComponent(f.name || "archivo") };
+    await cache.put(`/compartido/${i++}`, new Response(f, { headers: cabeceras }));
+  }
+  const texto = ["titulo", "texto", "url"].map((k) => datos.get(k)).filter((t) => typeof t === "string" && t.trim()).join("\n");
+  if (texto) await cache.put("/compartido/texto", new Response(texto));
+  return Response.redirect("/documentos?compartido=1", 303);
+}
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  if (e.request.method === "POST" && url.origin === location.origin && url.pathname === "/compartir") return e.respondWith(recibirCompartido(e.request));
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api") || url.pathname.startsWith("/health")) return;
   // Red primero; si no hay conexión, lo guardado.
   e.respondWith(

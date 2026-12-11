@@ -10,6 +10,7 @@ import { cerrarVivo } from "./lib/vivo";
 import { Calculadoras } from "./paginas/Calculadoras";
 import { Calendario } from "./paginas/Calendario";
 import { Configuracion } from "./paginas/Configuracion";
+import { Documentos } from "./paginas/Documentos";
 import { Historial } from "./paginas/Historial";
 import { Inicio } from "./paginas/Inicio";
 import { Login } from "./paginas/Login";
@@ -71,6 +72,7 @@ function Panel() {
         <Route path="/calendario" element={<Calendario />} />
         <Route path="/notas" element={<Notas />} />
         <Route path="/bloc" element={<Bloc />} />
+        <Route path="/documentos" element={<Documentos />} />
         <Route path="/pagos" element={<Pagos />} />
         <Route path="/calculadoras" element={<Calculadoras />} />
         <Route path="/suscripciones" element={<Suscripciones />} />
