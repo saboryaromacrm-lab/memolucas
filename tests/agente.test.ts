@@ -93,6 +93,8 @@ describe("asistente", () => {
       "cargar_pago_suelto",
       "historial_pagos",
       "credito_claude",
+      "buscar_documentos",
+      "mandar_documento",
       "ver_links",
       "guardar_link",
       "wa_chats",

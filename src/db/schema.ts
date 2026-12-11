@@ -819,6 +819,64 @@ export const waProgramado = pgTable(
   (t) => [index("wa_programado_idx").on(t.estado, t.enviarEn)],
 );
 
+// ───────────── Documentos ─────────────
+
+/** Las carpetas de Documentos (arrancan con los lugares de Pagos, Personal y Auto). */
+export const docCarpeta = pgTable("doc_carpeta", {
+  id: serial("id").primaryKey(),
+  nombre: text("nombre").notNull(),
+  orden: integer("orden").notNull().default(0),
+  creadoEn: creadoEn(),
+});
+
+/**
+ * Un documento: sus archivos van aparte. Cifrado: { nombre, etiquetas, anotacion, resumen, texto } (texto: lo que
+ * leyó la IA, para buscar por lo que dice adentro). vence y avisoPara (el vencimiento ya avisado) quedan a la vista
+ * para los avisos. borradoEn: en la papelera (30 días).
+ */
+export const documento = pgTable(
+  "documento",
+  {
+    id: serial("id").primaryKey(),
+    carpetaId: integer("carpeta_id").references(() => docCarpeta.id, { onDelete: "set null" }),
+    /** El concepto de Pagos al que corresponde (el contrato del alquiler, por ejemplo). */
+    fijoId: integer("fijo_id").references(() => pagoFijo.id, { onDelete: "set null" }),
+    datosCifrados: text("datos_cifrados").notNull(),
+    vence: date("vence"),
+    avisoDias: integer("aviso_dias").notNull().default(15),
+    avisoPara: date("aviso_para"),
+    leidoIa: boolean("leido_ia").notNull().default(false),
+    borradoEn: ts("borrado_en"),
+    creadoEn: creadoEn(),
+    actualizadoEn: ts("actualizado_en").notNull().defaultNow(),
+  },
+  (t) => [index("documento_carpeta_idx").on(t.carpetaId), index("documento_fijo_idx").on(t.fijoId)],
+);
+
+/**
+ * Un archivo de un documento, cifrado en MEDIA/documentos. Las fotos quedan en WebP (giradas y achicadas); el resto,
+ * tal cual. conMini: tiene miniatura (fotos, la primera hoja de un PDF, un cuadro de un video). Cifrado: { nombre }.
+ */
+export const docArchivo = pgTable(
+  "doc_archivo",
+  {
+    id: serial("id").primaryKey(),
+    documentoId: integer("documento_id")
+      .notNull()
+      .references(() => documento.id, { onDelete: "cascade" }),
+    archivo: text("archivo").notNull(),
+    datosCifrados: text("datos_cifrados").notNull(),
+    mime: text("mime").notNull(),
+    bytes: integer("bytes").notNull(),
+    ancho: integer("ancho"),
+    alto: integer("alto"),
+    conMini: boolean("con_mini").notNull().default(false),
+    orden: integer("orden").notNull().default(0),
+    creadoEn: creadoEn(),
+  },
+  (t) => [index("doc_archivo_documento_idx").on(t.documentoId)],
+);
+
 export type Recordatorio = typeof recordatorio.$inferSelect;
 export type Ocurrencia = typeof ocurrencia.$inferSelect;
 export type Configuracion = typeof configuracion.$inferSelect;

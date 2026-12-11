@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { Download, KeyRound, PlugZap, RotateCcw, Save, Upload } from "lucide-react";
 import { Boton, Cargando, Deslizable, Encabezado, Interruptor, useAccion, useAviso } from "../componentes/ui";
 import { post, put } from "../lib/api";
 import { plata } from "../lib/numeros";
-import type { Configuracion as Cfg, Plantillas } from "../lib/tipos";
+import { tamano } from "../lib/documentos";
+import type { CatalogoDocumentos, Configuracion as Cfg, Plantillas } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
 
 const SECCIONES = [
@@ -271,7 +273,12 @@ export function Configuracion() {
             </>
           )}
 
-          {seccion === "respaldo" && <Respaldo />}
+          {seccion === "respaldo" && (
+            <>
+              <Respaldo />
+              <EspacioDocumentos />
+            </>
+          )}
 
           {seccion === "avanzado" && (
             <Tarjeta titulo="Avanzado">
@@ -668,6 +675,26 @@ function Respaldo() {
           if (r) setResultado(`Importados: ${r.programados} activos y ${r.archivados} archivados.`);
         }}
       />
+    </Tarjeta>
+  );
+}
+
+/** Lo que ocupan los Documentos y lo que queda libre en el servidor (avisa si queda poco). */
+function EspacioDocumentos() {
+  const { datos } = useDatos<CatalogoDocumentos>("/api/documentos/catalogo", ["documentos"]);
+  if (!datos) return null;
+  const { espacio: e } = datos;
+  return (
+    <Tarjeta titulo="Espacio de Documentos" texto="Los archivos se guardan cifrados en el servidor. Los de la papelera se borran del todo a los 30 días.">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Cifra titulo="Documentos" valor={`${e.documentos} (${e.archivos} archivos)`} />
+        <Cifra titulo="Ocupan" valor={tamano(e.bytes)} />
+        {e.discoLibre !== null && <Cifra titulo="Libre en el servidor" valor={tamano(e.discoLibre)} />}
+      </div>
+      {e.alerta && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Queda poco espacio en el servidor: vaciá la papelera o borrá archivos que no uses.</p>}
+      <Link to="/documentos" className="text-sm font-medium text-marca-oscuro hover:underline">
+        Ir a Documentos
+      </Link>
     </Tarjeta>
   );
 }

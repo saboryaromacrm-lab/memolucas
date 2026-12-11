@@ -1,7 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { normalizar, plata } from "../lib/textos.js";
-import { obtenerConfig } from "../servicios/configuracion.js";
 import { comoWebp } from "../servicios/archivos-cifrados.js";
 import { DateTime } from "luxon";
 import { filasDeFijos, guardarAnalisis, listarFijos, listarLugares, pagosPendientes, resumenPagos, verMes, type Alcance } from "../servicios/pagos.js";
@@ -12,18 +11,10 @@ import { nombresDeCategorias } from "../servicios/pagos-categorias.js";
 import { MESES_DE, nombreMes, periodoDe, type Moneda } from "../servicios/pagos-reglas.js";
 import { hoyIso } from "../lib/fechas.js";
 import { ErrorUsuario } from "../servicios/recordatorios.js";
-import { gastoDelMes, pedir } from "./ia.js";
+import { conTope, pedir } from "./ia.js";
 
 // La IA en Pagos: una sola para cargar todo (lo que pagás siempre, los montos de cada mes, lo pagado y lo suelto) a
 // partir de lo que dictás o pegás, y el análisis de cada mes.
-
-/** Con el tope de gasto de IA del mes alcanzado, no se usa (igual que el asistente). */
-async function conTope() {
-  const cfg = await obtenerConfig();
-  if (cfg.agenteTopeUsd > 0 && (await gastoDelMes()).costoUsd >= cfg.agenteTopeUsd)
-    throw new ErrorUsuario(`Llegaste al tope de IA de este mes (US$ ${cfg.agenteTopeUsd}). Lo podés subir en Configuración → IA.`);
-  return cfg;
-}
 
 const FRECUENCIAS = Object.keys(MESES_DE) as FrecuenciaPago[];
 

@@ -7,7 +7,7 @@ import { COOKIE_SESION, crearServidor } from "../src/http/servidor.js";
 import { actualizarConfig, invalidarConfig } from "../src/servicios/configuracion.js";
 import { fijarEnviador, type Enviador } from "../src/servicios/enviador.js";
 
-export type Enviado = { texto: string; imagen?: string; id: string; destino?: string | null };
+export type Enviado = { texto: string; imagen?: string; archivo?: string; id: string; destino?: string | null };
 export type EncuestaEnviada = { nombre: string; opciones: string[]; id: string; destino?: string | null };
 
 export function enviadorFalso() {
@@ -31,6 +31,11 @@ export function enviadorFalso() {
       enviados.push({ texto, imagen: ruta, id, destino: destino ?? null });
       return id;
     },
+    async enviarArchivo(_datos, mime, nombre, texto, destino) {
+      const id = `MSG${++n}`;
+      enviados.push({ texto, archivo: `${nombre} (${mime})`, id, destino: destino ?? null });
+      return id;
+    },
     async enviarEncuesta(nombre, opciones, destino) {
       const id = `POLL${++n}`;
       encuestas.push({ nombre, opciones, id, destino: destino ?? null });
@@ -48,7 +53,7 @@ export async function baseLimpia() {
     migrado = true;
   }
   await db.execute(
-    sql`truncate table mensaje, ocurrencia, recordatorio, nota, nota_calculadora, link_guardado, suscripcion, tarjeta, tarjeta_cuota, tarjeta_resumen, tarjeta_consumo, encuesta, grupo, adjunto, borrador_pendiente, log_sistema, uso_ia, bloc_pestana, bloc_version, bloc_imagen, pago_carga, pago_mes, pago_fijo, pago_persona_pago, pago_forma, pago_persona, pago_categoria, pago_lugar, pago_analisis, wa_chat, wa_mensaje, wa_programado, ia_pendiente, push_dispositivo, configuracion, acceso_panel restart identity cascade`,
+    sql`truncate table mensaje, ocurrencia, recordatorio, nota, nota_calculadora, link_guardado, suscripcion, tarjeta, tarjeta_cuota, tarjeta_resumen, tarjeta_consumo, encuesta, grupo, adjunto, borrador_pendiente, log_sistema, uso_ia, bloc_pestana, bloc_version, bloc_imagen, pago_carga, pago_mes, pago_fijo, pago_persona_pago, pago_forma, pago_persona, pago_categoria, pago_lugar, pago_analisis, wa_chat, wa_mensaje, wa_programado, ia_pendiente, push_dispositivo, doc_carpeta, documento, doc_archivo, configuracion, acceso_panel restart identity cascade`,
   );
   invalidarConfig();
   await actualizarConfig({ numeroAutorizado: "5491112345678" });

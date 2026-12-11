@@ -182,6 +182,15 @@ class ConexionWhatsApp extends SesionWhatsApp implements Enviador {
     return r?.key.id ?? null;
   }
 
+  async enviarArchivo(datos: Buffer, mime: string, nombre: string, epigrafe: string, destino?: string | null): Promise<string | null> {
+    const sock = this.sock;
+    if (!sock || !this.conectado()) throw new Error("WhatsApp no está conectado");
+    const contenido = mime === "image/jpeg" ? { image: datos, mimetype: mime, caption: epigrafe } : { document: datos, mimetype: mime, fileName: nombre, caption: epigrafe };
+    const r = await sock.sendMessage(destino ?? (await this.destino()), contenido);
+    this.recordar(r?.key.id, r?.message);
+    return r?.key.id ?? null;
+  }
+
   async enviarEncuesta(nombre: string, opciones: string[], destino?: string | null): Promise<{ id: string | null; secreto: string }> {
     const sock = this.sock;
     if (!sock || !this.conectado()) throw new Error("WhatsApp no está conectado");

@@ -49,6 +49,8 @@ import { analizarEnlace, analizarFoto, interpretar, motivoFallaIA, responderConN
 import { actualizarPagoDelMes, buscarPendientes, guardarComprobante, pagosPendientes, registrarPago, type ItemPago } from "../servicios/pagos.js";
 import { buscarForma, formasActivas } from "../servicios/pagos-formas.js";
 import { cuandoVence, diaDe } from "../servicios/vencimientos.js";
+import { ARCHIVO_MAX_BYTES } from "../servicios/documentos.js";
+import { guardarRecibido, PIDE_DOCUMENTO } from "./ia-documentos.js";
 import { anotarFallaIA, revisarIA, textoFallaIA } from "./estado-ia.js";
 import { ErrorAudio, transcribir } from "../servicios/audio.js";
 import { actualizarNota, borrarNota, crearNota, obtenerNota, relacionadas, todasLasNotas } from "../servicios/notas.js";
@@ -485,17 +487,48 @@ export class Procesador {
     return this.decir(AVISO_FACTURAS);
   }
 
-  /** Documento: en privado, un PDF suele ser una factura (ahora van al ERP). En grupos no se usan. */
+  /**
+   * Documento: con «guardalo en documentos», va a Documentos. Si no, en privado un PDF suele ser una factura (ahora
+   * van al ERP). En grupos no se usan.
+   */
   private async documento(msg: WAMessage) {
-    await registrarAqui({ direccion: "entrante", tipo: "otro", texto: null, waMessageId: msg.key.id });
+    const d = documentoDe(msg)!;
+    const epigrafe = d.caption?.trim() || null;
+    if (!enGrupo() && epigrafe && PIDE_DOCUMENTO.test(epigrafe))
+      return this.aDocumentos(msg, { mime: d.mimetype ?? "", nombre: d.fileName ?? "documento", epigrafe, bytes: Number(d.fileLength ?? 0), tipo: "otro" });
+    await registrarAqui({ direccion: "entrante", tipo: "otro", texto: epigrafe, waMessageId: msg.key.id });
     if (enGrupo()) return;
-    return this.decir(AVISO_FACTURAS);
+    return this.decir(`${AVISO_FACTURAS}\n📁 Si es para guardarlo en Documentos, mandámelo con «guardalo en documentos».`);
+  }
+
+  /** Una foto o un archivo con «guardalo en documentos»: la IA lo lee, lo ordena y te dice dónde quedó. */
+  private async aDocumentos(msg: WAMessage, a: { mime: string; nombre: string; epigrafe: string; bytes: number; tipo: "imagen" | "otro" }) {
+    await registrarAqui({ direccion: "entrante", tipo: a.tipo, texto: a.epigrafe, waMessageId: msg.key.id });
+    if (a.bytes > ARCHIVO_MAX_BYTES) return this.decir(`Ese archivo pesa más de ${ARCHIVO_MAX_BYTES / 1024 ** 2} MB: subilo desde el panel, en Documentos.`);
+    let datos: Buffer;
+    try {
+      datos = await this.canal.descargarMedia(msg);
+    } catch (err) {
+      await registrar("error", "bot", "No se pudo descargar el archivo para Documentos", err);
+      return this.decir("No pude bajar el archivo 😕. ¿Me lo mandás de nuevo?");
+    }
+    try {
+      const { doc, leido } = await guardarRecibido({ datos, mime: a.mime, nombre: a.nombre }, a.epigrafe);
+      const vence = doc.vence ? ` Vence el ${diaDe(doc.vence).toFormat("dd/MM/yyyy")}${doc.diasParaVencer! >= 0 ? `: te aviso ${doc.avisoDias} días antes` : ""}.` : "";
+      const sinLeer = leido ? "" : " La IA no lo pudo leer: si querés, cambiale el nombre en el panel.";
+      return this.decir(`📁 Guardé *${doc.nombre}* en Documentos${doc.carpeta ? ` › ${doc.carpeta}` : ""}.${vence}${sinLeer}`, { intencion: "documento_guardado" });
+    } catch (err) {
+      if (err instanceof ErrorUsuario) return this.decir(`🤔 ${err.message}`);
+      throw err;
+    }
   }
 
   private async foto(msg: WAMessage) {
     const img = msg.message!.imageMessage!;
     const cfg = await obtenerConfig();
     const epigrafe = img.caption?.trim() || null;
+    if (!enGrupo() && epigrafe && PIDE_DOCUMENTO.test(epigrafe))
+      return this.aDocumentos(msg, { mime: (img.mimetype ?? "image/jpeg").split(";")[0], nombre: "foto.jpg", epigrafe, bytes: Number(img.fileLength ?? 0), tipo: "imagen" });
     // En el grupo, solo las fotos que le piden al bot ("recordanos esto").
     if (enGrupo() && !(epigrafe && PIDE_BOT.test(normalizar(epigrafe)))) {
       await registrarAqui({ direccion: "entrante", tipo: "imagen", texto: epigrafe, waMessageId: msg.key.id });

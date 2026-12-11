@@ -21,11 +21,15 @@ export const rutas = {
   media: path.join(entorno.dataDir, "media"),
 };
 
-/** Programas externos para los videos (en el Dockerfile). Se pueden cambiar para probar. */
+/** Programas externos (en el Dockerfile): videos y Documentos. Se pueden cambiar para probar. */
 export const binarios = {
   ytDlp: process.env.YTDLP_BIN ?? "yt-dlp",
   ffmpeg: "ffmpeg",
   ffprobe: "ffprobe",
+  /** Las fotos del iPhone (HEIC) a JPEG, para Documentos. */
+  heifConvert: "heif-convert",
+  /** La primera hoja de un PDF como imagen (la miniatura en Documentos). */
+  pdftoppm: "pdftoppm",
 };
 
 /** PIN de ingreso inicial del panel. Se puede cambiar desde Configuración → Seguridad. */

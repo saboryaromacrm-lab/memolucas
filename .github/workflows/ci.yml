@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: (command -v ffmpeg && command -v pdftoppm) || (sudo apt-get update && sudo apt-get install -y ffmpeg poppler-utils)
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

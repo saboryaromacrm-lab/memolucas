@@ -525,3 +525,42 @@ export type CargaParaCorregir = {
   montos: (DestinoMonto & Omit<DatosMonto, "pagadoCon" | "fechaPago"> & { pagadoCon?: number; fechaPago?: string })[];
   sueltos: (Omit<SueltoPropuesto, "pagadoCon"> & { pagadoCon?: number })[];
 };
+
+// ───────────── Documentos ─────────────
+export type TipoArchivoDoc = "imagen" | "pdf" | "video" | "audio" | "otro";
+export type ArchivoDoc = { id: number; nombre: string; mime: string; tipo: TipoArchivoDoc; bytes: number; ancho: number | null; alto: number | null; conMini: boolean };
+export type EstadoVence = "vencido" | "pronto" | "al_dia";
+export type DocumentoVista = {
+  id: number;
+  nombre: string;
+  etiquetas: string[];
+  anotacion: string;
+  resumen: string;
+  carpetaId: number | null;
+  carpeta: string | null;
+  /** El concepto de Pagos con el que está vinculado. */
+  fijoId: number | null;
+  fijo: string | null;
+  vence: string | null;
+  avisoDias: number;
+  estadoVence: EstadoVence | null;
+  diasParaVencer: number | null;
+  leidoIa: boolean;
+  archivos: ArchivoDoc[];
+  bytes: number;
+  creadoEn: string;
+  actualizadoEn: string;
+  borradoEn: string | null;
+};
+export type CarpetaDoc = { id: number; nombre: string; cantidad: number };
+export type EspacioDocumentos = { bytes: number; archivos: number; documentos: number; discoLibre: number | null; discoTotal: number | null; alerta: boolean };
+export type CatalogoDocumentos = {
+  carpetas: CarpetaDoc[];
+  sinCarpeta: number;
+  etiquetas: { nombre: string; cantidad: number }[];
+  conceptos: { id: number; nombre: string }[];
+  espacio: EspacioDocumentos;
+  archivoMaxBytes: number;
+};
+/** Lo que propone la IA al leer un documento (se revisa antes de guardar). */
+export type PropuestaDocumento = { nombre: string; carpetaId: number | null; etiquetas: string[]; vence: string | null; resumen: string; fijoId: number | null };

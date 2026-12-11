@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { Link } from "react-router";
+import { FolderOpen } from "lucide-react";
 import { ElegirForma } from "../componentes/FormasPago";
 import { Boton, Interruptor, Modal, useAccion } from "../componentes/ui";
 import { post, put } from "../lib/api";
 import { aCampo, aNumero, plata } from "../lib/numeros";
 import { diasDelMes, FRECUENCIAS_PAGO, nombreMes, periodoActual, soloMes, sumarMeses } from "../lib/pagos";
-import type { AlcanceDe, AlcancePago, CategoriaPago, ConfigPagos, FijoPago, FijoPropuesto, FrecuenciaPago, LugarPago, Moneda, TipoLugar } from "../lib/tipos";
+import type { AlcanceDe, AlcancePago, CategoriaPago, ConfigPagos, DocumentoVista, FijoPago, FijoPropuesto, FrecuenciaPago, LugarPago, Moneda, TipoLugar } from "../lib/tipos";
+import { useDatos } from "../lib/vivo";
 
 /** Elegido en «Un lugar»: un lugar nuevo (se crea al guardar). */
 const NUEVO = "nuevo";
@@ -397,7 +400,21 @@ export function ModalFijo({
           <span className="mt-1 block text-[11px] text-slate-400">Aparece marcada al tocar «Pagado». Sin forma fija, aparece la última que usaste.</span>
         </div>
         <CampoObservacion valor={f.nota} onCambio={(nota) => setF({ ...f, nota })} ayuda="Vale para todos los meses (el número de plan, de cliente…): se ve en cada pago." />
+        {fijo && !onPropuesta && <DocumentosVinculados fijoId={fijo.id} />}
       </div>
     </Modal>
+  );
+}
+
+/** Los documentos vinculados a este pago (el contrato, la póliza…), con el enlace para verlos. */
+function DocumentosVinculados({ fijoId }: { fijoId: number }) {
+  const { datos } = useDatos<DocumentoVista[]>(`/api/documentos?fijo=${fijoId}`, ["documentos"]);
+  if (!datos?.length) return null;
+  return (
+    <Link to={`/documentos?fijo=${fijoId}`} className="col-span-2 flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">
+      <FolderOpen className="size-4 text-marca-oscuro" />
+      {datos.length === 1 ? `Documento: ${datos[0].nombre}` : `${datos.length} documentos vinculados`}
+      <span className="ml-auto text-xs font-medium text-marca-oscuro">Ver</span>
+    </Link>
   );
 }

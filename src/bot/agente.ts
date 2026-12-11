@@ -15,6 +15,7 @@ import { borrarLink, buscarLinks, crearLink, listarLinks, urlValida } from "../s
 import { borrarSuscripcion, crearSuscripcion, listarSuscripciones, pagarSuscripcionCon, renovarSuscripcion } from "../servicios/suscripciones.js";
 import { cargarCompra, listarTarjetas, marcarPago } from "../servicios/tarjetas.js";
 import { agregarAlBloc, verBloc } from "../servicios/bloc.js";
+import { listarDocumentos, mandarPorWhatsapp, textoDeDocumento } from "../servicios/documentos.js";
 import { cargarSaldoIA, fijarSaldoIA } from "../servicios/credito-ia.js";
 import { actualizarPagoDelMes, buscarPendientes, crearSuelto, historialPagos, listarLugares, pagosPendientes, registrarPago, verMes, type ItemPago } from "../servicios/pagos.js";
 import { buscarPersona, listarCuentas, pagarAPersona } from "../servicios/pagos-cuentas.js";
@@ -417,6 +418,49 @@ function herramientas(origen: CanalAsistente, despues: Despues) {
         }),
     }),
     betaZodTool({
+      name: "buscar_documentos",
+      description:
+        "Busca en sus Documentos (DNI, carnet, seguros, contratos, habilitaciones, facturas…): por lo que dice el nombre, las etiquetas, la anotación o lo que se leyó adentro. Sin consulta, todos. Con pocos resultados trae también lo leído adentro (números de póliza, patente, etc.) para contestar.",
+      inputSchema: z.object({
+        consulta: z.string().optional().describe("Palabras a buscar, ej. «seguro auto», «dni»"),
+        vence: z.enum(["pronto", "vencidos", "con"]).optional().describe("pronto: vencen pronto o ya vencieron; vencidos; con: todos los que tienen vencimiento"),
+      }),
+      run: ({ consulta, vence }) =>
+        seguro(async () => {
+          const docs = await listarDocumentos({ q: consulta, vence });
+          if (!docs.length) return "No hay documentos con eso.";
+          const conTexto = docs.length <= 3;
+          return Promise.all(
+            docs.slice(0, 20).map(async (d) => ({
+              id: d.id,
+              nombre: d.nombre,
+              carpeta: d.carpeta,
+              etiquetas: d.etiquetas,
+              vence: d.vence,
+              ...(d.diasParaVencer !== null ? { diasParaVencer: d.diasParaVencer } : {}),
+              resumen: d.resumen,
+              anotacion: d.anotacion.slice(0, 500),
+              archivos: d.archivos.map((a) => a.nombre),
+              ...(conTexto ? { leidoAdentro: (await textoDeDocumento(d.id)).slice(0, 2000) } : {}),
+            })),
+          );
+        }),
+    }),
+    betaZodTool({
+      name: "mandar_documento",
+      description:
+        origen === "whatsapp"
+          ? "Le manda por este chat los archivos de un documento (el id de buscar_documentos). Solo si te lo pidió («mandame el DNI»). Si hay varios parecidos, preguntá cuál."
+          : "En el panel no se mandan archivos: decile que lo abra en Documentos (o que te lo pida por WhatsApp).",
+      inputSchema: z.object({ id: z.number().int() }),
+      run: ({ id }) =>
+        seguro(async () => {
+          if (origen !== "whatsapp") return `Decile que lo abra en Documentos: /documentos?ver=${id}`;
+          const r = await mandarPorWhatsapp(id);
+          return `Mandado: ${r.archivos} archivo(s) de «${r.nombre}». No repitas los archivos; respondé solo con ✅ si no hay nada más que decir.`;
+        }),
+    }),
+    betaZodTool({
       name: "ver_links",
       description: "Links guardados del usuario (concepto y URL). Con consulta, los que coinciden.",
       inputSchema: z.object({ consulta: z.string().optional() }),
@@ -518,7 +562,7 @@ function herramientas(origen: CanalAsistente, despues: Despues) {
 const sistema = (nombre: string) => `Sos Memolucas, el asistente personal de ${nombre}: le hablás por WhatsApp y en su panel.
 Español rioplatense con voseo, cercano y práctico, frases cortas. Escribís para WhatsApp: *negrita* con un asterisco, _cursiva_, listas con •; sin tablas ni títulos con #.
 
-Tenés herramientas sobre sus cosas: agenda y recordatorios, notas, el Bloc (pestañas de texto largo), sus pagos del mes (Pagos: alquileres, servicios, impuestos y sueldos de sus locales, su casa y sus cosas), suscripciones, tarjetas de crédito (y lo que se estima del próximo resumen), links guardados, su WhatsApp personal (si lo vinculó), resumir videos (TikTok, reels, YouTube) y búsqueda en internet para información general o de actualidad.
+Tenés herramientas sobre sus cosas: agenda y recordatorios, notas, el Bloc (pestañas de texto largo), sus pagos del mes (Pagos: alquileres, servicios, impuestos y sueldos de sus locales, su casa y sus cosas), sus Documentos (DNI, seguros, contratos y demás, con su vencimiento; por WhatsApp se los podés mandar), suscripciones, tarjetas de crédito (y lo que se estima del próximo resumen), links guardados, su WhatsApp personal (si lo vinculó), resumir videos (TikTok, reels, YouTube) y búsqueda en internet para información general o de actualidad.
 - Respondé con sus datos reales usando las herramientas; no inventes. Si algo no está, decilo.
 - Si un pedido es claro, hacelo directo. Si falta algo clave (por ejemplo la fecha), preguntá.
 - Para borrar: primero preguntá "¿Lo borro?" y recién cuando conteste que sí, llamá a borrar con confirmado=true.
