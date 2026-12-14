@@ -362,6 +362,9 @@ export function ModalPago({
   const accion = useAccion();
   const n = aNumero(monto);
   const listo = n !== null && n > 0 && formaId !== null && !!fecha;
+  // Más que lo cargado: el monto del mes pasa a ser lo pagado (el resumen de una tarjeta no cambia).
+  const pagadoAl = n === null ? null : i.pagado - (corregir ? (ultima?.monto ?? 0) : 0) + n;
+  const sube = !i.resumen && pagadoAl !== null && pagadoAl > i.monto + 0.5;
   const guardar = async () => {
     if (!listo) return;
     const parte = !corregir && n + 0.5 < falta;
@@ -409,7 +412,9 @@ export function ModalPago({
           <span className="etiqueta">¿Cuánto?</span>
           <input className="campo" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
           <span className="mt-1 block text-xs text-slate-500">
-            {corregir
+            {sube
+              ? `Es más que lo cargado (${plata(i.monto, i.moneda)}): el monto del mes pasa a ${plata(pagadoAl!, i.moneda)}.`
+              : corregir
               ? i.pagos.length > 1
                 ? `Se pagó en ${i.pagos.length} partes: esto corrige la última.`
                 : `Del total de ${plata(i.resumen?.total ?? i.monto, i.moneda)}.`

@@ -618,6 +618,19 @@ async function itemDe(id: number) {
  * Pagar: sin monto, lo que falta (un toque). Con monto menor, queda pagado en parte. Si sale de una suscripción, se
  * renueva; si es el resumen de una tarjeta, queda marcado lo pagado en Tarjetas.
  */
+/**
+ * Las partes pagadas de un mes, con su estado. Si lo pagado pasa lo cargado, el monto del mes pasa a ser lo pagado
+ * (la boleta vino más cara); si ese monto salió de lo pagado, al corregir el pago lo sigue. El resumen de una
+ * tarjeta no: su total sale de Tarjetas.
+ */
+function conPagos(r: PagoMes, d: DatosMes, pagos: DatosMes["pagos"]) {
+  const pagado = totalPagado(pagos);
+  const deLoPagado = d.boleta !== null && d.boleta > d.esperado && Math.abs(d.boleta - totalPagado(d.pagos)) < 0.01;
+  const cargado = deLoPagado ? d.esperado : (d.boleta ?? d.esperado);
+  const boleta = !r.tarjetaId && pagado > cargado + 0.5 ? Math.round(pagado * 100) / 100 : deLoPagado ? null : d.boleta;
+  return { estado: estadoDe(boleta ?? d.esperado, pagos), datosCifrados: sellar({ ...d, boleta, pagos } satisfies DatosMes) };
+}
+
 export async function registrarPago(id: number, p: { monto?: number; fecha?: string; formaId?: number } = {}) {
   const r = await obtener(id);
   if (r.estado === "pagado") throw new ErrorUsuario("Ese pago ya está marcado como pagado.");
@@ -630,11 +643,8 @@ export async function registrarPago(id: number, p: { monto?: number; fecha?: str
   if (parte < 0 || (parte === 0 && monto > 0)) throw new ErrorUsuario("Falta el monto que pagaste.");
   const fecha = p.fecha ?? hoyIso();
   const pagos = [...d.pagos, { monto: parte, fecha, formaId }];
-  const estado = estadoDe(monto, pagos);
-  await db
-    .update(pagoMes)
-    .set({ estado, pagadoEn: fecha, formaId, datosCifrados: sellar({ ...d, pagos }), actualizadoEn: new Date() })
-    .where(eq(pagoMes.id, id));
+  const { estado, datosCifrados } = conPagos(r, d, pagos);
+  await db.update(pagoMes).set({ estado, pagadoEn: fecha, formaId, datosCifrados, actualizadoEn: new Date() }).where(eq(pagoMes.id, id));
   if (estado === "pagado" && r.suscripcionId) {
     const [s] = await db.select().from(suscripcion).where(eq(suscripcion.id, r.suscripcionId));
     if (s && s.fechaVto === r.vence) await renovarSuscripcion(s.id);
@@ -655,10 +665,7 @@ export async function corregirPago(id: number, c: { monto: number; fecha: string
   if (!(c.monto > 0)) throw new ErrorUsuario("Falta el monto que pagaste.");
   if (c.formaId !== r.formaId) await formaActiva(c.formaId);
   const pagos = [...d.pagos.slice(0, -1), { monto: c.monto, fecha: c.fecha, formaId: c.formaId }];
-  await db
-    .update(pagoMes)
-    .set({ estado: estadoDe(d.boleta ?? d.esperado, pagos), pagadoEn: c.fecha, formaId: c.formaId, datosCifrados: sellar({ ...d, pagos }), actualizadoEn: new Date() })
-    .where(eq(pagoMes.id, id));
+  await db.update(pagoMes).set({ ...conPagos(r, d, pagos), pagadoEn: c.fecha, formaId: c.formaId, actualizadoEn: new Date() }).where(eq(pagoMes.id, id));
   if (r.tarjetaId) await marcarPago(r.tarjetaId, totalPagado(pagos));
   avisar();
   return itemDe(id);

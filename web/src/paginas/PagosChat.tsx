@@ -34,8 +34,13 @@ const urlAdjunto = (mensajeId: number, indice: number, mini = false) => `/api/pa
 
 // Los textos de lo que se hizo (se guardan en la conversación y la IA los ve en la próxima pregunta).
 const cual = (i: ItemPago) => `*${i.nombre} · ${i.lugar}*`;
-const textoPagado = (i: ItemPago, monto: number, forma: string | undefined, parte: boolean) =>
-  `✅ Listo: ${parte ? "anoté un pago en parte de" : "marqué pagado"} ${cual(i)} (${soloMes(i.periodo)}): ${plata(monto, i.moneda)}${forma ? ` con ${forma}` : ""}.`;
+const textoPagado = (i: ItemPago, monto: number, forma: string | undefined, parte: boolean) => {
+  // Más que lo cargado: el monto del mes pasó a ser lo pagado (el resumen de una tarjeta no cambia).
+  const sube = !i.resumen && i.pagado + monto > i.monto + 0.5;
+  return `✅ Listo: ${parte ? "anoté un pago en parte de" : "marqué pagado"} ${cual(i)} (${soloMes(i.periodo)}): ${plata(monto, i.moneda)}${forma ? ` con ${forma}` : ""}.${
+    sube ? ` El monto del mes quedó en ${plata(i.pagado + monto, i.moneda)}.` : ""
+  }`;
+};
 /** null: no cambió nada. */
 function textoDelMes(i: ItemPago, c: CambiosDelMes) {
   const partes = [
@@ -262,8 +267,10 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
                 </div>
               </div>
             )}
+            {/* Un pago que tiene una propuesta de pagarlo no va también como tarjeta: confunde con el monto de antes. */}
             {m.pagos.flatMap((id) => {
               const i = items.get(id);
+              if (m.propuestas.some((p) => p.tipo === "pagar" && p.pagoId === id)) return [];
               return i ? [<Tarjeta key={id} i={i} por={por} onPagar={() => setPagar({ i })} onEditar={() => setEditar(i)} onVer={() => onVer(i)} />] : [];
             })}
             {m.propuestas.map((p, k) => (
