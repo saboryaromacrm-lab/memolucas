@@ -1,11 +1,16 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { DateTime } from "luxon";
+import sharp from "sharp";
+import { rutas } from "../src/entorno.js";
 import { baseLimpia, panelConSesion, reloj } from "./ayuda.js";
 
 // Claude simulado: un "guion" decide qué herramientas llama (las herramientas son las de verdad) y qué contesta.
 type Llamada = { name: string; input: Record<string, unknown> };
-type Params = { system: string; tools: { name: string; run?: (i: unknown) => Promise<string> }[]; messages: { role: string; content: string }[] };
+type Bloque = { type: string; text?: string; source?: { media_type: string } };
+type Params = { system: string; tools: { name: string; run?: (i: unknown) => Promise<string> }[]; messages: { role: string; content: string | Bloque[] }[] };
 const guion = vi.fn<(p: Params) => { llamadas: Llamada[]; responder: (resultados: string[]) => string }>();
 const runner = (p: Params) => ({
   async *[Symbol.asyncIterator]() {
@@ -19,6 +24,22 @@ vi.mock("../src/bot/ia.js", async (orig) => ({ ...(await orig<object>()), client
 
 const local = (iso: string) => DateTime.fromISO(iso, { zone: "America/Argentina/Buenos_Aires" }).toJSDate();
 
+/** Un formulario con campos y archivos, como lo manda el navegador. */
+function formulario(campos: Record<string, string>, archivos: { nombre: string; datos: Buffer; tipo: string }[]) {
+  const borde = "----prueba" + Math.random().toString(16).slice(2);
+  const partes = [
+    ...Object.entries(campos).map(([k, v]) => Buffer.from(`--${borde}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`)),
+    ...archivos.flatMap((a) => [
+      Buffer.from(`--${borde}\r\nContent-Disposition: form-data; name="archivos"; filename="${a.nombre}"\r\nContent-Type: ${a.tipo}\r\n\r\n`),
+      a.datos,
+      Buffer.from("\r\n"),
+    ]),
+    Buffer.from(`--${borde}--\r\n`),
+  ];
+  return { payload: Buffer.concat(partes), tipo: `multipart/form-data; boundary=${borde}` };
+}
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF", "latin1");
+
 describe("chat de Pagos", () => {
   let app: FastifyInstance;
   let headers: Record<string, string>;
@@ -30,6 +51,7 @@ describe("chat de Pagos", () => {
 
   beforeEach(async () => {
     await baseLimpia();
+    fs.rmSync(path.join(rutas.media, "pagos-chat"), { recursive: true, force: true });
     guion.mockReset();
     reloj(local("2026-12-09T10:00"));
     ({ app, headers } = await panelConSesion());
@@ -141,5 +163,85 @@ describe("chat de Pagos", () => {
     // Nueva conversación: arranca de cero.
     await api("DELETE", "pagos/chat");
     expect((await api("GET", "pagos/chat")).mensajes).toEqual([]);
+  });
+
+  it("con fotos y PDF pegados: la IA los lee, el comprobante queda en el pago, propone la revisión y se borran con la conversación", async () => {
+    const casa = (await api("POST", "pagos/lugares", { nombre: "Casa", tipo: "personal" })).id;
+    const mp = (await api("POST", "pagos/formas", { nombre: "Mercado Pago", tipo: "billetera" })).id;
+    await api("POST", "pagos/fijos", { alcance: "lugar", lugarId: casa, tipo: null, reparto: null, nombre: "Luz", categoria: "Servicios", monto: 30000, variable: true, moneda: "ARS", dia: 15, frecuencia: "mensual", desde: "2026-12", desfase: 0, formaId: null, cuenta: "", avisoDias: null, nota: "" });
+    const { id: luz } = (await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items[0];
+    const foto = await sharp({ create: { width: 900, height: 1200, channels: 3, background: "#eef" } }).png().toBuffer();
+    const mandar = (archivos: { nombre: string; datos: Buffer; tipo: string }[], texto = "pagué la luz con mercado pago") => {
+      const f = formulario({ texto, periodo: "2026-12", por: "pago" }, archivos);
+      return app.inject({ method: "POST", url: "/api/pagos/chat/archivos", headers: { ...headers, "content-type": f.tipo }, payload: f.payload });
+    };
+
+    let resultados: string[] = [];
+    guion.mockReturnValueOnce({
+      llamadas: [
+        { name: "proponer_pagado", input: { pago_id: luz, forma: "mercado pago", monto: 28450, comprobante: 1 } },
+        { name: "proponer_pagado", input: { pago_id: luz, comprobante: 3 } },
+        { name: "proponer_revision", input: { archivo: 2 } },
+      ],
+      responder: (r) => ((resultados = r), "Es el comprobante de la luz de Casa: confirmá abajo."),
+    });
+    const r = await mandar([
+      { nombre: "comprobante.png", datos: foto, tipo: "image/png" },
+      { nombre: "resumen.pdf", datos: PDF, tipo: "application/pdf" },
+    ]);
+    expect(r.statusCode, r.body).toBe(200);
+
+    // La IA ve las dos cosas con el texto, y tiene con qué proponer la revisión.
+    const { messages, tools, system } = guion.mock.calls[0][0];
+    const actual = messages.at(-1)!.content as Bloque[];
+    expect(actual.map((b) => b.source?.media_type ?? b.type)).toEqual(["image/webp", "application/pdf", "text"]);
+    expect(actual[2].text).toContain("pagué la luz con mercado pago\n[Adjuntó: 1. comprobante.webp, 2. resumen.pdf]");
+    expect(tools.map((t) => t.name)).toContain("proponer_revision");
+    expect(system).toContain("Puede pegar o adjuntar fotos y PDF");
+    expect(resultados[1]).toContain("no adjuntó ese archivo");
+
+    const conversacion = await api("GET", "pagos/chat");
+    const [entrante] = conversacion.mensajes;
+    expect(entrante).toMatchObject({ texto: "pagué la luz con mercado pago", adjuntos: [{ nombre: "comprobante.webp", mime: "image/webp", conMini: true }, { nombre: "resumen.pdf", mime: "application/pdf" }] });
+    expect(r.json().propuestas).toEqual([
+      expect.objectContaining({ tipo: "pagar", pagoId: luz, monto: 28450, comprobante: { mensajeId: entrante.id, indice: 0 }, texto: expect.stringContaining("(con el comprobante)") }),
+      { tipo: "revision", mensajeId: entrante.id, indice: 1, texto: "Abrir la revisión de la IA con «resumen.pdf»", hecha: false },
+    ]);
+
+    // Se ven (cifrados en el disco) y la miniatura queda en la caché.
+    const mini = await app.inject({ method: "GET", url: `/api/pagos/chat/adjuntos/${entrante.id}/0?mini=1`, headers });
+    expect([mini.statusCode, mini.headers["content-type"]]).toEqual([200, "image/webp"]);
+    const original = await app.inject({ method: "GET", url: `/api/pagos/chat/adjuntos/${entrante.id}/1`, headers });
+    expect([original.headers["content-type"], original.rawPayload.subarray(0, 5).toString()]).toEqual(["application/pdf", "%PDF-"]);
+    const carpeta = path.join(rutas.media, "pagos-chat");
+    expect(fs.readdirSync(carpeta).every((n) => !fs.readFileSync(path.join(carpeta, n)).subarray(0, 5).toString().startsWith("%PDF"))).toBe(true);
+
+    // Al confirmar el pago, el comprobante queda en el pago.
+    await api("POST", `pagos/${luz}/pagar`, { fecha: "2026-12-09", monto: 28450, formaId: mp });
+    await api("POST", "pagos/chat/comprobante", { pagoId: luz, mensajeId: entrante.id, indice: 0 });
+    const comprobante = await app.inject({ method: "GET", url: `/api/pagos/${luz}/comprobante`, headers });
+    expect([comprobante.statusCode, comprobante.headers["content-type"]]).toEqual([200, "image/webp"]);
+
+    // Lo que no lee (un Word) no se manda; más de 5, tampoco.
+    const word = await mandar([{ nombre: "contrato.docx", datos: Buffer.from("PK\x03\x04 un word"), tipo: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }]);
+    expect([word.statusCode, word.json().error]).toEqual([400, "«contrato.docx»: el chat lee fotos y PDF. Para guardarlo, usá Documentos."]);
+    const seis = await mandar(Array.from({ length: 6 }, (_, k) => ({ nombre: `f${k}.png`, datos: foto, tipo: "image/png" })));
+    expect(seis.statusCode).toBe(400);
+
+    // Solo la foto, sin escribir nada: el mensaje queda sin texto (se ve la miniatura).
+    guion.mockReturnValueOnce({ llamadas: [], responder: () => "¿Qué querés hacer con esta foto?" });
+    expect((await mandar([{ nombre: "captura.png", datos: foto, tipo: "image/png" }], "")).statusCode).toBe(200);
+    expect((guion.mock.calls[1][0].messages.at(-1)!.content as Bloque[])[1].text).toMatch(/\]\n\[Adjuntó: 1\. captura\.webp\]$/);
+    expect((await api("GET", "pagos/chat")).mensajes.at(-2)).toMatchObject({ texto: "", adjuntos: [{ nombre: "captura.webp" }] });
+
+    // Lo adjuntado antes no se vuelve a mandar a la IA: queda anotado.
+    guion.mockReturnValueOnce({ llamadas: [], responder: () => "De nada 🙌" });
+    await api("POST", "pagos/chat", { texto: "gracias", periodo: "2026-12", por: "pago" });
+    expect(guion.mock.calls[2][0].messages[0].content).toBe("pagué la luz con mercado pago\n[Adjuntó: comprobante.webp, resumen.pdf]");
+    expect(guion.mock.calls[2][0].messages.at(-3)!.content).toBe("[Adjuntó: captura.webp]");
+
+    // Nueva conversación: los archivos se van con ella.
+    await api("DELETE", "pagos/chat");
+    expect(fs.readdirSync(carpeta)).toEqual([]);
   });
 });

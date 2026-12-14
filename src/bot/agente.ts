@@ -579,11 +579,14 @@ Tenés herramientas sobre sus cosas: agenda y recordatorios, notas, el Bloc (pes
 async function historial(origen: Canal, sinId?: number): Promise<Anthropic.Beta.BetaMessageParam[]> {
   const mensajes: Anthropic.Beta.BetaMessageParam[] = [];
   for (const m of await ultimosMensajes(MENSAJES_DE_CONTEXTO, null, origen)) {
-    if (!m.texto || m.id === sinId) continue;
+    // Lo que adjuntó antes no se vuelve a mandar (cuesta): queda anotado que lo mandó.
+    const adjuntos = m.datos?.adjuntos?.length ? `[Adjuntó: ${m.datos.adjuntos.map((a) => a.nombre).join(", ")}]` : "";
+    const texto = [m.texto, adjuntos].filter(Boolean).join("\n");
+    if (!texto || m.id === sinId) continue;
     const role = m.direccion === "entrante" ? "user" : "assistant";
     const ultimo = mensajes.at(-1);
-    if (ultimo?.role === role) ultimo.content = `${ultimo.content as string}\n${m.texto}`;
-    else if (mensajes.length || role === "user") mensajes.push({ role, content: m.texto });
+    if (ultimo?.role === role) ultimo.content = `${ultimo.content as string}\n${texto}`;
+    else if (mensajes.length || role === "user") mensajes.push({ role, content: texto });
   }
   // La conversación se cierra con el mensaje actual del usuario: no puede terminar en uno suyo anterior.
   if (mensajes.at(-1)?.role === "user") mensajes.pop();
@@ -622,12 +625,20 @@ export type Herramientas = Parameters<Anthropic["beta"]["messages"]["toolRunner"
 
 /**
  * Corre el asistente con esas instrucciones y herramientas sobre la conversación de ese lado (origen), con la fecha y
- * hora actual al principio del mensaje. Devuelve { tope } si se llegó al tope de gasto de IA del mes.
+ * hora actual al principio del mensaje. adjuntos: fotos y PDF que van con el mensaje actual (el chat de Pagos).
+ * Devuelve { tope } si se llegó al tope de gasto de IA del mes.
  */
-export async function correrAgente(o: { sistema: string; herramientas: Herramientas; origen: Canal; texto: string; sinMensajeId?: number }): Promise<{ texto: string } | { tope: number }> {
+export async function correrAgente(o: {
+  sistema: string;
+  herramientas: Herramientas;
+  origen: Canal;
+  texto: string;
+  sinMensajeId?: number;
+  adjuntos?: Anthropic.Beta.BetaContentBlockParam[];
+}): Promise<{ texto: string } | { tope: number }> {
   const cfg = await obtenerConfig();
   if ((await gastoDelMes()).costoUsd >= cfg.agenteTopeUsd) return { tope: cfg.agenteTopeUsd };
-  const ya = ahora();
+  const texto = `[Ahora: ${ahora().setLocale("es").toFormat("cccc dd/MM/yyyy HH:mm")} (${zona()})]\n${o.texto}`;
   const runner = cliente(cfg).beta.messages.toolRunner({
     model: MODELO,
     max_tokens: 8000,
@@ -640,7 +651,10 @@ export async function correrAgente(o: { sistema: string; herramientas: Herramien
     cache_control: { type: "ephemeral" },
     system: o.sistema,
     tools: o.herramientas,
-    messages: [...(await historial(o.origen, o.sinMensajeId)), { role: "user", content: `[Ahora: ${ya.setLocale("es").toFormat("cccc dd/MM/yyyy HH:mm")} (${zona()})]\n${o.texto}` }],
+    messages: [
+      ...(await historial(o.origen, o.sinMensajeId)),
+      { role: "user", content: o.adjuntos?.length ? [...o.adjuntos, { type: "text", text: texto }] : texto },
+    ],
   });
   let ultimo: Anthropic.Beta.BetaMessage | null = null;
   for await (const m of runner) {

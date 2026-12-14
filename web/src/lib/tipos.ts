@@ -237,17 +237,30 @@ export type SuscripcionDelResumen = AlcanceDe & {
 export type SueltoChat = { nombre: string; lugarId: number | null; tipo: TipoLugar; categoria: string; monto: number; moneda: "ARS" | "USD"; fecha: string; nota: string; pagado: boolean; formaId: number | null };
 /** Un cambio que propone el chat de Pagos, para confirmar con un botón. texto: qué hace. */
 export type PropuestaChat = { texto: string } & (
-  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null }
+  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; comprobante?: AdjuntoDe }
   | { tipo: "monto"; pagoId: number; monto: number | null; vence: string | null; nota: string | null }
   | { tipo: "omitir"; pagoId: number }
   | { tipo: "concepto"; fijo: FijoPropuesto; desde: string }
   | { tipo: "suelto"; suelto: SueltoChat }
   | { tipo: "lePague"; personaId: number; monto: number; fecha: string; formaId: number }
+  | ({ tipo: "revision" } & AdjuntoDe)
 );
+/** Un archivo adjuntado en un mensaje del chat de Pagos (indice: su lugar en el mensaje). */
+export type AdjuntoDe = { mensajeId: number; indice: number };
+/** Lo que se ve de un adjunto: conMini, si tiene miniatura (las fotos). */
+export type AdjuntoChat = { nombre: string; mime: string; conMini: boolean };
 /** Lo propuesto en una respuesta del chat de Pagos y si ya se hizo. */
 export type PropuestaHecha = PropuestaChat & { hecha: boolean };
-/** Un mensaje del chat de Pagos: pagos, los ids de los pagos que mostró (tarjetas); propuestas, lo que propuso. */
-export type MensajeChatPagos = { id: number; direccion: "entrante" | "saliente"; texto: string; creadoEn: string; pagos: number[]; propuestas: PropuestaHecha[] };
+/** Un mensaje del chat de Pagos: pagos, los ids de los pagos que mostró (tarjetas); propuestas, lo que propuso; adjuntos, las fotos y PDF que mandaste. */
+export type MensajeChatPagos = {
+  id: number;
+  direccion: "entrante" | "saliente";
+  texto: string;
+  creadoEn: string;
+  pagos: number[];
+  propuestas: PropuestaHecha[];
+  adjuntos: AdjuntoChat[];
+};
 /** Lo que vuelve al preguntarle al chat de Pagos. items: los pagos de las tarjetas y de lo propuesto, como están ahora. */
 export type RespuestaChatPagos = { id: number; respuesta: string; pagos: number[]; propuestas: PropuestaHecha[]; items: ItemPago[]; transcripcion?: string };
 

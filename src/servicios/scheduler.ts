@@ -15,6 +15,7 @@ import { avisarCierres, avisarTarjetas } from "./tarjetas.js";
 import { actualizarYtDlp } from "./videos.js";
 import { purgarBloc } from "./bloc.js";
 import { avisarDocumentos, purgarDocumentos } from "./documentos.js";
+import { purgarAdjuntosChat } from "./pagos-chat-adjuntos.js";
 import { purgarCargas } from "./pagos-cargas.js";
 import { revisarIA } from "../bot/estado-ia.js";
 import { revisarCreditoIA } from "./credito-ia.js";
@@ -76,6 +77,7 @@ async function mantenimiento() {
   await purgarBloc();
   await purgarCargas();
   await purgarDocumentos();
+  await purgarAdjuntosChat();
   await actualizarYtDlp();
   const cfg = await obtenerConfig();
   if (!cfg.limpiezaFotosActiva) return;

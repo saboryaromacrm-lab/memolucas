@@ -10,6 +10,15 @@ import { CAUSA_FALLA_IA, motivoFallaIA } from "../../bot/ia.js";
 import { bus } from "../../lib/eventos.js";
 import { textoDeAudio } from "../../servicios/audio.js";
 import { registrarMensaje } from "../../servicios/mensajes.js";
+import {
+  ADJUNTO_MAX_BYTES,
+  ADJUNTOS_POR_MENSAJE,
+  borrarAdjuntosDelChat,
+  comprobanteDesdeChat,
+  guardarAdjuntos,
+  leerAdjunto,
+  type AdjuntoChat,
+} from "../../servicios/pagos-chat-adjuntos.js";
 import { pagosDelFijo, pagosPorId } from "../../servicios/pagos.js";
 import { ErrorUsuario } from "../../servicios/recordatorios.js";
 
@@ -19,11 +28,19 @@ const VistaPedida = z.object({ periodo: z.string().regex(/^\d{4}-\d{2}$/), por: 
  * Una pregunta al chat de Pagos: queda en su conversación (con los pagos que mostró). Vuelve con la respuesta (id: el
  * mensaje), los pagos de las tarjetas, lo propuesto y los pagos de las tarjetas y de lo propuesto como están ahora.
  */
-async function conversar(texto: string, tipo: "texto" | "audio", vista: Vista) {
-  const entrante = await registrarMensaje({ direccion: "entrante", texto, tipo, chat: null, canal: "pagos", intencionDetectada: "pagos" });
+async function conversar(texto: string, tipo: "texto" | "audio" | "imagen" | "otro", vista: Vista, adjuntos?: AdjuntoChat[]) {
+  const entrante = await registrarMensaje({
+    direccion: "entrante",
+    texto,
+    tipo,
+    chat: null,
+    canal: "pagos",
+    intencionDetectada: "pagos",
+    datos: adjuntos?.length ? { adjuntos } : null,
+  });
   let r: Awaited<ReturnType<typeof preguntarPagos>>;
   try {
-    r = await preguntarPagos(texto, vista, entrante.id);
+    r = await preguntarPagos(texto, vista, entrante.id, adjuntos);
   } catch (err) {
     const motivo = motivoFallaIA(err);
     if (!motivo) throw err;
@@ -66,7 +83,12 @@ export const rutasPagosChat: FastifyPluginAsync = async (app) => {
       .where(and(eq(mensaje.canal, "pagos"), isNotNull(mensaje.texto)))
       .orderBy(desc(mensaje.id))
       .limit(40);
-    const mensajes = filas.reverse().map(({ datos, ...m }) => ({ ...m, pagos: datos?.pagos ?? [], propuestas: (datos?.propuestas ?? []).map((p) => ({ ...p, hecha: !!p.hecha })) }));
+    const mensajes = filas.reverse().map(({ datos, ...m }) => ({
+      ...m,
+      pagos: datos?.pagos ?? [],
+      propuestas: (datos?.propuestas ?? []).map((p) => ({ ...p, hecha: !!p.hecha })),
+      adjuntos: (datos?.adjuntos ?? []).map((a) => ({ nombre: a.nombre, mime: a.mime, conMini: !!a.mini })),
+    }));
     return { mensajes, items: await pagosPorId(idsDe(filas)) };
   });
 
@@ -89,6 +111,48 @@ export const rutasPagosChat: FastifyPluginAsync = async (app) => {
   });
 
   /**
+   * Un mensaje con fotos o PDF (pegados, arrastrados o con el clip), hasta 5, con el texto y el mes que mira en los
+   * campos del formulario. Se guardan cifrados con el mensaje y la IA los lee junto con lo que escribiste.
+   */
+  app.post("/pagos/chat/archivos", { bodyLimit: ADJUNTOS_POR_MENSAJE * ADJUNTO_MAX_BYTES + 1024 * 1024 }, async (req) => {
+    const campos: Record<string, string> = {};
+    const archivos: { datos: Buffer; nombre: string; mime: string }[] = [];
+    try {
+      for await (const parte of req.parts({ limits: { files: ADJUNTOS_POR_MENSAJE, fileSize: ADJUNTO_MAX_BYTES } })) {
+        if (parte.type === "file") archivos.push({ datos: await parte.toBuffer(), nombre: parte.filename || "archivo", mime: parte.mimetype });
+        else campos[parte.fieldname] = String(parte.value);
+      }
+    } catch {
+      throw new ErrorUsuario(`Mandá hasta ${ADJUNTOS_POR_MENSAJE} archivos de hasta ${ADJUNTO_MAX_BYTES / 1024 ** 2} MB cada uno.`);
+    }
+    if (!archivos.length) throw new ErrorUsuario("No llegó el archivo.");
+    const vista = VistaPedida.parse({ periodo: campos.periodo, por: campos.por });
+    const texto = z.string().trim().max(4000).parse(campos.texto ?? "");
+    const adjuntos = await guardarAdjuntos(archivos);
+    const tipo = adjuntos.every((a) => a.mime.startsWith("image/")) ? "imagen" : "otro";
+    return conversar(texto, tipo, vista, adjuntos);
+  });
+
+  /** Un archivo de un mensaje (?mini=1 la miniatura, que no cambia nunca). */
+  app.get("/pagos/chat/adjuntos/:mensajeId/:indice", async (req, reply) => {
+    const { mensajeId, indice } = z.object({ mensajeId: z.coerce.number().int().positive(), indice: z.coerce.number().int().min(0) }).parse(req.params);
+    const mini = z.object({ mini: z.enum(["1"]).optional() }).parse(req.query).mini === "1";
+    const a = await leerAdjunto(mensajeId, indice, mini);
+    return reply
+      .header("Cache-Control", "private, max-age=31536000, immutable")
+      .header("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(a.nombre)}`)
+      .type(a.mime)
+      .send(a.datos);
+  });
+
+  /** Al confirmar «pagar» con el comprobante que pegaste: queda guardado en el pago. */
+  app.post("/pagos/chat/comprobante", async (req) => {
+    const c = z.object({ pagoId: z.number().int().positive(), mensajeId: z.number().int().positive(), indice: z.number().int().min(0) }).parse(req.body);
+    await comprobanteDesdeChat(c.pagoId, c.mensajeId, c.indice);
+    return { ok: true };
+  });
+
+  /**
    * Lo que hiciste desde el chat (confirmar una propuesta, guardar el formulario que abrió, pagar o editar desde una
    * tarjeta) queda asentado como un mensaje del chat, sin preguntarle a la IA. La propuesta queda «Hecho».
    */
@@ -107,6 +171,7 @@ export const rutasPagosChat: FastifyPluginAsync = async (app) => {
 
   /** «Nueva conversación»: arranca de cero. */
   app.delete("/pagos/chat", async () => {
+    await borrarAdjuntosDelChat();
     await db.delete(mensaje).where(eq(mensaje.canal, "pagos"));
     bus.avisar("mensajes");
     return { ok: true };
