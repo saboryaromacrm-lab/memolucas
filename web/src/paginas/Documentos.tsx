@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ArrowDown, ArrowUp, Camera, FileUp, Files, FolderCog, FolderOpen, HardDrive, Images, LayoutGrid, List, Lock, Plus, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
 import { Boton, Cargando, Deslizable, Encabezado, Insignia, MenuAcciones, Modal, useAccion, Vacio } from "../componentes/ui";
 import { del, post, put } from "../lib/api";
@@ -60,6 +60,16 @@ export function Documentos() {
     cambiar({ compartido: null });
     void leerCompartidos().then(({ archivos, texto }) => (archivos.length || texto) && setEditando({ doc: null, archivos, pista: texto }));
   }, [params, cambiar]);
+
+  // Lo que mandaste a guardar desde otra pantalla (un Word pegado en el chat de Pagos, por ejemplo).
+  const { state, pathname, search } = useLocation();
+  const navegar = useNavigate();
+  useEffect(() => {
+    const archivos = (state as { archivos?: File[] } | null)?.archivos;
+    if (!archivos?.length) return;
+    navegar(pathname + search, { replace: true, state: null });
+    setEditando({ doc: null, archivos });
+  }, [state, pathname, search, navegar]);
 
   const nuevos = (archivos: File[]) => {
     setElegir(false);

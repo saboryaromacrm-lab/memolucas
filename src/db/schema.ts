@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { proto } from "baileys";
 import type { PropuestaChat } from "../bot/agente-pagos.js";
+import type { AdjuntoChat } from "../servicios/pagos-chat-adjuntos.js";
 
 const ts = (nombre: string) => timestamp(nombre, { withTimezone: true });
 const creadoEn = () => ts("creado_en").notNull().defaultNow();
@@ -685,9 +686,9 @@ export const mensaje = pgTable(
     autor: text("autor"),
     /**
      * Chat de Pagos: los pagos que mostró la respuesta (se ven como tarjetas, con su estado de ahora) y los cambios
-     * que propuso, con si ya se hicieron.
+     * que propuso, con si ya se hicieron. adjuntos: las fotos y los PDF que mandaste con el mensaje.
      */
-    datos: jsonb("datos").$type<{ pagos?: number[]; propuestas?: (PropuestaChat & { hecha?: boolean })[] }>(),
+    datos: jsonb("datos").$type<{ pagos?: number[]; propuestas?: (PropuestaChat & { hecha?: boolean })[]; adjuntos?: AdjuntoChat[] }>(),
     creadoEn: creadoEn(),
   },
   (t) => [index("mensaje_creado_idx").on(t.creadoEn), index("mensaje_wa_idx").on(t.waMessageId)],
