@@ -227,6 +227,25 @@ describe("Pagos", () => {
     expect((await buscarPendientes("contador fontana")).map((i) => i.nombre)).toEqual(["Contador"]);
   });
 
+  it("pagar más que lo cargado: el monto del mes pasa a ser lo pagado (repartido con sus partes) y corregir el pago lo sigue", async () => {
+    const fontana = (await crearLugar({ nombre: "Fontana", tipo: "negocio" })).id;
+    const reparto = [express, fontana].map((lugarId) => ({ lugarId, porcentaje: null }));
+    await crearFijo({ ...fijo(express, { nombre: "F-931", categoria: "Impuestos", monto: 2896003, dia: 10 }), alcance: "repartido", lugarId: null, reparto });
+    const [f931] = (await verMes("2026-11")).items;
+
+    const pagado = await registrarPago(f931.id, { monto: 3069715.69, formaId: transferencia });
+    expect(pagado).toMatchObject({ estado: "pagado", monto: 3069715.69, pagado: 3069715.69, falta: 0, esperado: 2896003, boleta: 3069715.69 });
+    expect(pagado.partes.map((p) => p.monto)).toEqual([1534857.85, 1534857.84].map((m) => expect.closeTo(m, 1)));
+
+    // Me equivoqué al tipearlo: el monto del mes lo sigue (nunca baja de lo cargado).
+    expect(await corregirPago(f931.id, { monto: 2950000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 2950000, boleta: 2950000 });
+    expect(await corregirPago(f931.id, { monto: 2800000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "parcial", monto: 2896003, boleta: null, falta: 96003 });
+
+    // Menos que lo cargado: queda en parte, como siempre.
+    const gas = await crearSuelto({ nombre: "Gas", lugarId: express, categoria: "Servicios", monto: 10000, moneda: "ARS", fecha: "2026-11-05", formaId: null, nota: "", pagado: false });
+    expect(await registrarPago(gas.id, { monto: 4000, formaId: efectivo })).toMatchObject({ estado: "parcial", monto: 10000, falta: 6000 });
+  });
+
   it("sin vencimiento: va al final de lo que falta, nunca queda vencido ni se avisa antes, y sí entra en lo que falta del mes", async () => {
     const wa = enviadorFalso();
     await crearFijo(fijo(express, { nombre: "Luz", monto: 70000, dia: 28 }));

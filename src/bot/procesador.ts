@@ -631,7 +631,12 @@ export class Procesador {
     }
     await cerrarBorrador(borradorId);
     const faltan = (await pagosPendientes()).filter((i) => i.mesPago === hecho.mesPago);
-    const parte = hecho.estado === "parcial" ? ` (en parte: faltan ${plata(hecho.falta, hecho.moneda)})` : "";
+    const parte =
+      hecho.estado === "parcial"
+        ? ` (en parte: faltan ${plata(hecho.falta, hecho.moneda)})`
+        : !p.resumen && p.monto > 0 && hecho.monto > p.monto + 0.5
+          ? ` (antes era ${plata(p.monto, p.moneda)}: aumentó ${plata(hecho.monto - p.monto, p.moneda)})`
+          : "";
     const resto = faltan.length
       ? `Te falta: ${faltan
           .slice(0, 5)

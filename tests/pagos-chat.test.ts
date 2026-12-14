@@ -97,7 +97,7 @@ describe("chat de Pagos", () => {
     expect(r.pagos).toEqual([alquiler]);
     expect(r.items).toEqual([expect.objectContaining({ id: alquiler, estado: "pendiente" })]);
     expect(r.propuestas).toEqual([
-      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12", hecha: false },
+      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12.", hecha: false },
       { tipo: "monto", pagoId: alquiler, monto: 700000, vence: null, nota: "Aumento de diciembre", texto: "Alquiler · Express 1 (diciembre 2026): monto $ 700.000,00, observación «Aumento de diciembre»", hecha: false },
       expect.objectContaining({ tipo: "concepto", desde: "2026-12", fijo: expect.objectContaining({ nombre: "Internet", alcance: "lugar", lugarId: express, categoria: "Servicios", monto: 25000, dia: 10, formaId: transferencia }) }),
       expect.objectContaining({ tipo: "suelto", suelto: expect.objectContaining({ nombre: "Plomero", lugarId: express, monto: 50000, pagado: true, formaId: transferencia }) }),
@@ -179,7 +179,7 @@ describe("chat de Pagos", () => {
     let resultados: string[] = [];
     guion.mockReturnValueOnce({
       llamadas: [
-        { name: "proponer_pagado", input: { pago_id: luz, forma: "mercado pago", monto: 28450, comprobante: 1 } },
+        { name: "proponer_pagado", input: { pago_id: luz, forma: "mercado pago", monto: 31200, comprobante: 1 } },
         { name: "proponer_pagado", input: { pago_id: luz, comprobante: 3 } },
         { name: "proponer_revision", input: { archivo: 2 } },
       ],
@@ -204,7 +204,13 @@ describe("chat de Pagos", () => {
     const [entrante] = conversacion.mensajes;
     expect(entrante).toMatchObject({ texto: "pagué la luz con mercado pago", adjuntos: [{ nombre: "comprobante.webp", mime: "image/webp", conMini: true }, { nombre: "resumen.pdf", mime: "application/pdf" }] });
     expect(r.json().propuestas).toEqual([
-      expect.objectContaining({ tipo: "pagar", pagoId: luz, monto: 28450, comprobante: { mensajeId: entrante.id, indice: 0 }, texto: expect.stringContaining("(con el comprobante)") }),
+      expect.objectContaining({
+        tipo: "pagar",
+        pagoId: luz,
+        monto: 31200,
+        comprobante: { mensajeId: entrante.id, indice: 0 },
+        texto: expect.stringMatching(/\(con el comprobante\)\. Antes era \$ 30\.000(,00)?: aumentó \$ 1\.200(,00)?\.$/),
+      }),
       { tipo: "revision", mensajeId: entrante.id, indice: 1, texto: "Abrir la revisión de la IA con «resumen.pdf»", hecha: false },
     ]);
 
@@ -216,8 +222,9 @@ describe("chat de Pagos", () => {
     const carpeta = path.join(rutas.media, "pagos-chat");
     expect(fs.readdirSync(carpeta).every((n) => !fs.readFileSync(path.join(carpeta, n)).subarray(0, 5).toString().startsWith("%PDF"))).toBe(true);
 
-    // Al confirmar el pago, el comprobante queda en el pago.
-    await api("POST", `pagos/${luz}/pagar`, { fecha: "2026-12-09", monto: 28450, formaId: mp });
+    // Al confirmar el pago, el comprobante queda en el pago; pagó más que lo cargado: el monto del mes pasa a ser lo pagado.
+    await api("POST", `pagos/${luz}/pagar`, { fecha: "2026-12-09", monto: 31200, formaId: mp });
+    expect((await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items[0]).toMatchObject({ id: luz, monto: 31200, pagado: 31200, falta: 0, estado: "pagado" });
     await api("POST", "pagos/chat/comprobante", { pagoId: luz, mensajeId: entrante.id, indice: 0 });
     const comprobante = await app.inject({ method: "GET", url: `/api/pagos/${luz}/comprobante`, headers });
     expect([comprobante.statusCode, comprobante.headers["content-type"]]).toEqual([200, "image/webp"]);
