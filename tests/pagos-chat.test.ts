@@ -5,6 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { DateTime } from "luxon";
 import sharp from "sharp";
 import { rutas } from "../src/entorno.js";
+import { actualizarConfig } from "../src/servicios/configuracion.js";
 import { baseLimpia, panelConSesion, reloj } from "./ayuda.js";
 
 // Claude simulado: un "guion" decide qué herramientas llama (las herramientas son las de verdad) y qué contesta.
@@ -97,7 +98,7 @@ describe("chat de Pagos", () => {
     expect(r.pagos).toEqual([alquiler]);
     expect(r.items).toEqual([expect.objectContaining({ id: alquiler, estado: "pendiente" })]);
     expect(r.propuestas).toEqual([
-      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12.", hecha: false },
+      { tipo: "pagar", pagoId: alquiler, monto: null, fecha: "2026-12-09", formaId: transferencia, parcial: false, texto: "Marcar pagado Alquiler · Express 1 (diciembre 2026): $ 650.000,00 con Transferencia Galicia, el 09/12.", hecha: false },
       { tipo: "monto", pagoId: alquiler, monto: 700000, vence: null, nota: "Aumento de diciembre", texto: "Alquiler · Express 1 (diciembre 2026): monto $ 700.000,00, observación «Aumento de diciembre»", hecha: false },
       expect.objectContaining({ tipo: "concepto", desde: "2026-12", fijo: expect.objectContaining({ nombre: "Internet", alcance: "lugar", lugarId: express, categoria: "Servicios", monto: 25000, dia: 10, formaId: transferencia }) }),
       expect.objectContaining({ tipo: "suelto", suelto: expect.objectContaining({ nombre: "Plomero", lugarId: express, monto: 50000, pagado: true, formaId: transferencia }) }),
@@ -168,7 +169,10 @@ describe("chat de Pagos", () => {
   it("con fotos y PDF pegados: la IA los lee, el comprobante queda en el pago, propone la revisión y se borran con la conversación", async () => {
     const casa = (await api("POST", "pagos/lugares", { nombre: "Casa", tipo: "personal" })).id;
     const mp = (await api("POST", "pagos/formas", { nombre: "Mercado Pago", tipo: "billetera" })).id;
-    await api("POST", "pagos/fijos", { alcance: "lugar", lugarId: casa, tipo: null, reparto: null, nombre: "Luz", categoria: "Servicios", monto: 30000, variable: true, moneda: "ARS", dia: 15, frecuencia: "mensual", desde: "2026-12", desfase: 0, formaId: null, cuenta: "", avisoDias: null, nota: "" });
+    await actualizarConfig({ pagosDesde: "2026-11" });
+    await api("POST", "pagos/fijos", { alcance: "lugar", lugarId: casa, tipo: null, reparto: null, nombre: "Luz", categoria: "Servicios", monto: 30000, variable: true, moneda: "ARS", dia: 15, frecuencia: "mensual", desde: "2026-11", desfase: 0, formaId: null, cuenta: "", avisoDias: null, nota: "" });
+    const { id: luzNov } = (await api("GET", "pagos/mes?periodo=2026-11&por=pago")).items[0];
+    await api("POST", `pagos/${luzNov}/pagar`, { fecha: "2026-11-14", monto: 30000, formaId: mp });
     const { id: luz } = (await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items[0];
     const foto = await sharp({ create: { width: 900, height: 1200, channels: 3, background: "#eef" } }).png().toBuffer();
     const mandar = (archivos: { nombre: string; datos: Buffer; tipo: string }[], texto = "pagué la luz con mercado pago") => {
@@ -209,7 +213,8 @@ describe("chat de Pagos", () => {
         pagoId: luz,
         monto: 31200,
         comprobante: { mensajeId: entrante.id, indice: 0 },
-        texto: expect.stringMatching(/\(con el comprobante\)\. Antes era \$ 30\.000(,00)?: aumentó \$ 1\.200(,00)?\.$/),
+        parcial: false,
+        texto: expect.stringMatching(/\(con el comprobante\)\. En noviembre fue \$ 30\.000,00: subió \$ 1\.200,00 \(\+4 %\)\.$/),
       }),
       { tipo: "revision", mensajeId: entrante.id, indice: 1, texto: "Abrir la revisión de la IA con «resumen.pdf»", hecha: false },
     ]);
@@ -222,9 +227,9 @@ describe("chat de Pagos", () => {
     const carpeta = path.join(rutas.media, "pagos-chat");
     expect(fs.readdirSync(carpeta).every((n) => !fs.readFileSync(path.join(carpeta, n)).subarray(0, 5).toString().startsWith("%PDF"))).toBe(true);
 
-    // Al confirmar el pago, el comprobante queda en el pago; pagó más que lo cargado: el monto del mes pasa a ser lo pagado.
-    await api("POST", `pagos/${luz}/pagar`, { fecha: "2026-12-09", monto: 31200, formaId: mp });
-    expect((await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items[0]).toMatchObject({ id: luz, monto: 31200, pagado: 31200, falta: 0, estado: "pagado" });
+    // Al confirmar el pago, el comprobante queda en el pago; el monto del mes pasa a ser lo pagado.
+    await api("POST", `pagos/${luz}/pagar`, { fecha: "2026-12-09", monto: 31200, formaId: mp, parcial: false });
+    expect((await api("GET", "pagos/mes?periodo=2026-12&por=pago")).items[0]).toMatchObject({ id: luz, monto: 31200, pagado: 31200, falta: 0, estado: "pagado", anterior: { periodo: "2026-11", monto: 30000 } });
     await api("POST", "pagos/chat/comprobante", { pagoId: luz, mensajeId: entrante.id, indice: 0 });
     const comprobante = await app.inject({ method: "GET", url: `/api/pagos/${luz}/comprobante`, headers });
     expect([comprobante.statusCode, comprobante.headers["content-type"]]).toEqual([200, "image/webp"]);

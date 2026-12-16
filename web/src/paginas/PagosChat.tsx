@@ -7,12 +7,12 @@ import { Boton, useAccion, useAviso } from "../componentes/ui";
 import { api, del, post, put } from "../lib/api";
 import { hora } from "../lib/fechas";
 import { plata } from "../lib/numeros";
-import { diaMes, nombreMes, soloMes } from "../lib/pagos";
+import { diaMes, nombreMes, soloMes, variacionDe } from "../lib/pagos";
 import type { AdjuntoDe, ConfigPagos, FijoPropuesto, ItemPago, MensajeChatPagos, PorMes, PropuestaChat, RespuestaChatPagos, SueltoChat } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
 import { ModalFijo } from "./PagosFijo";
 import { useArmarConIa } from "./PagosIa";
-import { faltaDe, ModalDelMes, ModalPago, ModalSuelto, type CambiosDelMes } from "./PagosMes";
+import { DebajoDelMonto, faltaDe, ModalDelMes, ModalPago, ModalSuelto, type CambiosDelMes } from "./PagosMes";
 
 type Conversacion = { mensajes: MensajeChatPagos[]; items: ItemPago[] };
 /** De qué propuesta salió lo que se está haciendo (al guardarlo queda «Hecho»). */
@@ -35,11 +35,9 @@ const urlAdjunto = (mensajeId: number, indice: number, mini = false) => `/api/pa
 // Los textos de lo que se hizo (se guardan en la conversación y la IA los ve en la próxima pregunta).
 const cual = (i: ItemPago) => `*${i.nombre} · ${i.lugar}*`;
 const textoPagado = (i: ItemPago, monto: number, forma: string | undefined, parte: boolean) => {
-  // Más que lo cargado: el monto del mes pasó a ser lo pagado (el resumen de una tarjeta no cambia).
-  const sube = !i.resumen && i.pagado + monto > i.monto + 0.5;
-  return `✅ Listo: ${parte ? "anoté un pago en parte de" : "marqué pagado"} ${cual(i)} (${soloMes(i.periodo)}): ${plata(monto, i.moneda)}${forma ? ` con ${forma}` : ""}.${
-    sube ? ` El monto del mes quedó en ${plata(i.pagado + monto, i.moneda)}.` : ""
-  }`;
+  // Completo: el monto del mes pasó a ser lo pagado (el resumen de una tarjeta no cambia), comparado con la última vez.
+  const v = parte ? null : variacionDe(i, i.resumen ? i.resumen.total : i.pagado + monto);
+  return `✅ Listo: ${parte ? "anoté un pago en parte de" : "marqué pagado"} ${cual(i)} (${soloMes(i.periodo)}): ${plata(monto, i.moneda)}${forma ? ` con ${forma}` : ""}.${v ? ` ${v.texto}` : ""}`;
 };
 /** null: no cambió nada. */
 function textoDelMes(i: ItemPago, c: CambiosDelMes) {
@@ -188,8 +186,8 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
     let texto: string;
     if (p.tipo === "pagar") {
       const monto = p.monto ?? faltaDe(i);
-      pedido = () => post(`/api/pagos/${i.id}/pagar`, { fecha: p.fecha, formaId: p.formaId, ...(p.monto !== null ? { monto: p.monto } : {}) });
-      texto = textoPagado(i, monto, forma(p.formaId), monto + 0.5 < faltaDe(i));
+      pedido = () => post(`/api/pagos/${i.id}/pagar`, { fecha: p.fecha, formaId: p.formaId, parcial: p.parcial, ...(p.monto !== null ? { monto: p.monto } : {}) });
+      texto = textoPagado(i, monto, forma(p.formaId), p.parcial && monto + 0.5 < faltaDe(i));
     } else if (p.tipo === "monto") {
       const cambios = { ...(p.monto !== null ? { monto: p.monto } : {}), ...(p.vence ? { vence: p.vence } : {}), ...(p.nota !== null ? { nota: p.nota } : {}) };
       pedido = () => put(`/api/pagos/${i.id}`, cambios);
@@ -474,6 +472,7 @@ function Tarjeta({ i, por, onPagar, onEditar, onVer }: { i: ItemPago; por: PorMe
         </div>
         <div className="text-right">
           <div className="font-semibold tabular-nums text-slate-900">{plata(i.resumen?.total ?? i.monto, i.moneda)}</div>
+          <DebajoDelMonto i={i} />
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${i.vencido ? "bg-red-100 text-red-700" : color}`}>{i.vencido ? "Vencido" : estado}</span>
         </div>
       </div>

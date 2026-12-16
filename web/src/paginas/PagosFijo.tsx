@@ -324,7 +324,7 @@ export function ModalFijo({
             ))}
           </div>
           <span className="mt-1 block text-[11px] text-slate-500">
-            {f.variable ? "Cambia mes a mes (luz, gas, agua): poné un monto aproximado; después sugiere el promedio de lo que pagaste." : "Siempre el mismo monto (alquiler, cuota, abono)."}
+            {f.variable ? "Cambia mes a mes (luz, gas, agua): poné un monto aproximado; después estima con lo último que pagaste." : "Siempre el mismo monto (alquiler, cuota, abono)."}
           </span>
         </div>
         <label className="block">

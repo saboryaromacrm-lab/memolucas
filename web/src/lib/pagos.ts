@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { ahora } from "./fechas";
 import { plata } from "./numeros";
-import type { AlcancePago, FrecuenciaPago, LugarPago, RepartoPago, TipoLugar, Totales } from "./tipos";
+import type { AlcancePago, FrecuenciaPago, ItemPago, LugarPago, RepartoPago, TipoLugar, Totales } from "./tipos";
 
 // Lo común de las pantallas de Pagos.
 
@@ -16,6 +16,27 @@ export const diasDelMes = (periodo: string) => DateTime.fromISO(`${periodo}-01`)
 /** «octubre» (para «corresponde a octubre»). */
 export const soloMes = (periodo: string) => DateTime.fromISO(`${periodo}-01`).setLocale("es").toFormat("LLLL");
 export const mesCorto = (periodo: string) => DateTime.fromISO(`${periodo}-01`).setLocale("es").toFormat("LLL").replace(".", "");
+const unDecimal = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
+/** «+3,4 %», «−2 %». */
+export const porcentaje = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${unDecimal.format(Math.abs(v * 100))} %`;
+
+/**
+ * Lo pagado (monto) contra la última vez de lo mismo; null si no hay con qué comparar. texto: «En octubre fue $ 35.412:
+ * subió $ 1.200 (+3,4 %).»; corto: «+3,4 % vs oct.».
+ */
+export function variacionDe(i: Pick<ItemPago, "anterior" | "periodo" | "moneda">, monto: number) {
+  const a = i.anterior;
+  if (!a?.monto) return null;
+  const dif = monto - a.monto;
+  const mes = soloMes(a.periodo) + (a.periodo.slice(0, 4) !== i.periodo.slice(0, 4) ? ` ${a.periodo.slice(0, 4)}` : "");
+  const igual = Math.abs(dif) < 0.5;
+  return {
+    dif: igual ? 0 : dif,
+    texto: igual ? `Igual que en ${mes} (${plata(a.monto, i.moneda)}).` : `En ${mes} fue ${plata(a.monto, i.moneda)}: ${dif > 0 ? "subió" : "bajó"} ${plata(Math.abs(dif), i.moneda)} (${porcentaje(dif / a.monto)}).`,
+    corto: igual ? `igual que ${mesCorto(a.periodo)}.` : `${porcentaje(dif / a.monto)} vs ${mesCorto(a.periodo)}.`,
+  };
+}
+
 export const diaMes = (iso: string) => iso.slice(8, 10) + "/" + iso.slice(5, 7);
 
 /** "$ 1.234,00 + US$ 20,00" (sin la parte en cero). */
@@ -72,7 +93,7 @@ export function grupoDeAlcance(
 const MESES_DE: Record<FrecuenciaPago, number> = { mensual: 1, bimestral: 2, trimestral: 3, cuatrimestral: 4, semestral: 6, anual: 12, unica: 0 };
 /**
  * Lo que sale por mes, en promedio (lo bimestral, la mitad; lo de una sola vez no cuenta), con el estimado de cada uno
- * (en los variables, el promedio de lo pagado). Los que no tienen monto se cuentan aparte: «$ X por mes · 2 sin monto».
+ * (en los variables, lo último pagado). Los que no tienen monto se cuentan aparte: «$ X por mes · 2 sin monto».
  */
 export function textoPorMes(fijos: { estimado: number; moneda: "ARS" | "USD"; frecuencia: FrecuenciaPago }[]): string {
   const sinMonto = fijos.filter((f) => !(f.estimado > 0)).length;

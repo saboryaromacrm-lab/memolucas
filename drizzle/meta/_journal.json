@@ -302,6 +302,13 @@
       "when": 1797016729506,
       "tag": "0042_documentos",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797103129506,
+      "tag": "0043_pagos_completos",
+      "breakpoints": true
     }
   ]
 }

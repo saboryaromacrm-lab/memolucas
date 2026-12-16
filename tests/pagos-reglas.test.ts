@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aCsv, alertasDelMes, errorDeReparto, esperadoDe, estadoDe, repartir, sumarMeses, tocaEnMes, venceEn } from "../src/servicios/pagos-reglas.js";
+import { aCsv, alertasDelMes, errorDeReparto, esperadoDe, estadoDe, montoDelMes, porcentaje, repartir, sumarMeses, textoVariacion, tocaEnMes, venceEn } from "../src/servicios/pagos-reglas.js";
 
 describe("reglas de Pagos", () => {
   it("en qué meses toca cada pago según su frecuencia", () => {
@@ -16,17 +16,34 @@ describe("reglas de Pagos", () => {
     expect(venceEn(5, "2026-12")).toBe("2026-12-05");
   });
 
-  it("el variable se sugiere con el promedio de los últimos 3 meses; el fijo, siempre el mismo", () => {
+  it("el variable se sugiere con lo último pagado (los montos tienden a subir); el fijo, siempre el mismo", () => {
     expect(esperadoDe({ monto: 70000, variable: true }, [])).toBe(70000);
-    expect(esperadoDe({ monto: 70000, variable: true }, [50000, 60000, 90000, 96000])).toBe(82000);
+    expect(esperadoDe({ monto: 70000, variable: true }, [50000, 60000, 90000, 96000])).toBe(96000);
+    expect(esperadoDe({ monto: 70000, variable: true }, [90000, 0])).toBe(90000);
     expect(esperadoDe({ monto: 650000, variable: false }, [700000])).toBe(650000);
   });
 
-  it("pagado, en parte o pendiente", () => {
+  it("cada pago es el completo (vale lo pagado, más o menos que lo cargado); en parte solo si se dice", () => {
+    const de = (...montos: number[]) => montos.map((monto) => ({ monto, fecha: "2026-11-01" }));
     expect(estadoDe(1000, [])).toBe("pendiente");
-    expect(estadoDe(1000, [{ monto: 400, fecha: "2026-11-01" }])).toBe("parcial");
-    expect(estadoDe(1000, [{ monto: 400, fecha: "2026-11-01" }, { monto: 600, fecha: "2026-11-10" }])).toBe("pagado");
-    expect(estadoDe(0, [{ monto: 500, fecha: "2026-11-01" }])).toBe("pagado");
+    expect(estadoDe(1000, de(400))).toBe("pagado");
+    expect(montoDelMes(1000, de(400))).toBe(400);
+    expect(montoDelMes(1000, de(1250.5))).toBe(1250.5);
+    expect(montoDelMes(1000, [])).toBe(1000);
+    expect(estadoDe(1000, de(400), true)).toBe("parcial");
+    expect(montoDelMes(1000, de(400), true)).toBe(1000);
+    expect(estadoDe(1000, de(400, 600), true)).toBe("pagado");
+    expect(estadoDe(1000, de(400, 700), true)).toBe("pagado");
+    expect(montoDelMes(1000, de(400, 700), true)).toBe(1100);
+    expect(estadoDe(0, de(500))).toBe("pagado");
+  });
+
+  it("cuánto varió contra la última vez", () => {
+    expect(textoVariacion(36612, { periodo: "2026-10", monto: 35412 }, "2026-11", "ARS")).toBe("En octubre fue $ 35.412,00: subió $ 1.200,00 (+3,4 %).");
+    expect(textoVariacion(34000, { periodo: "2026-10", monto: 40000 }, "2026-11", "ARS")).toBe("En octubre fue $ 40.000,00: bajó $ 6.000,00 (−15 %).");
+    expect(textoVariacion(100, { periodo: "2025-12", monto: 100.2 }, "2026-01", "USD")).toBe("Igual que en diciembre 2025 (US$ 100,20).");
+    expect(textoVariacion(100, null, "2026-01", "ARS")).toBeNull();
+    expect(porcentaje(0.0649)).toBe("+6,5 %");
   });
 
   it("alertas: lo vencido, las subas raras y cómo viene contra el mes anterior", () => {

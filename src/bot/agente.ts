@@ -20,7 +20,7 @@ import { cargarSaldoIA, fijarSaldoIA } from "../servicios/credito-ia.js";
 import { actualizarPagoDelMes, buscarPendientes, crearSuelto, historialPagos, listarLugares, pagosPendientes, registrarPago, verMes, type ItemPago } from "../servicios/pagos.js";
 import { buscarPersona, listarCuentas, pagarAPersona } from "../servicios/pagos-cuentas.js";
 import { buscarForma, formasActivas } from "../servicios/pagos-formas.js";
-import { nombreMes, periodoDe } from "../servicios/pagos-reglas.js";
+import { nombreMes, periodoDe, textoVariacion } from "../servicios/pagos-reglas.js";
 import { diasParaVencer } from "../servicios/vencimientos.js";
 import { buscarMensajesWa, cancelarProgramadoWa, DIAS_GUARDADO, enviarWa, fijarAliasWa, leerChatWa, listarChatsWa, programadosWa, type MensajeLeido } from "../servicios/wa-personal.js";
 import { ErrorVideo, esLinkDeVideo, leerVideo, textoErrorVideo } from "../servicios/videos.js";
@@ -40,7 +40,7 @@ const Fecha = z.string().describe("ISO 8601 con offset, ej. 2026-11-24T09:00:00-
 
 /** Lo que devuelve cada herramienta: JSON, o el error explicado (para que el modelo se lo diga al usuario). */
 /** Un pago, corto, para el asistente. */
-export const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago" | "resumen"> & { vencido?: boolean }) => ({
+export const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence" | "monto" | "pagado" | "moneda" | "estado" | "forma" | "periodo" | "mesPago" | "resumen" | "anterior"> & { vencido?: boolean }) => ({
   id: i.id,
   pago: `${i.nombre} · ${i.lugar}`,
   // Lo de mes vencido: a qué mes corresponde (el F-931 de octubre que se paga en noviembre).
@@ -54,13 +54,16 @@ export const resumirPago = (i: Pick<ItemPago, "id" | "nombre" | "lugar" | "vence
   ...(i.pagado > 0 && i.forma ? { forma: i.forma } : {}),
   // El resumen de una tarjeta: lo que hay que pagar es el total; monto y pagado no cuentan lo que ya está en Suscripciones.
   ...(i.resumen?.enSuscripciones ? { totalDelResumen: i.resumen.total, pagadoDelResumen: i.resumen.pagado, yaEnSuscripciones: i.resumen.enSuscripciones } : {}),
+  // Lo pagado la última vez (para decir cuánto subió o bajó).
+  ...(i.anterior ? { ultimaVez: { mes: nombreMes(i.anterior.periodo), monto: i.anterior.monto } } : {}),
 });
 
 /** El asistente general: por WhatsApp o en el panel (Pagos tiene su propio chat). */
 type CanalAsistente = Exclude<Canal, "pagos">;
 
 /** Por WhatsApp, el pago al que le falta la forma: después de la respuesta va la encuesta para elegirla. */
-export type PedidoForma = { registroId: number; monto: number; fecha: string | null };
+/** parcial: dijo que es una parte. */
+export type PedidoForma = { registroId: number; monto: number; fecha: string | null; parcial?: boolean };
 /** Lo que una herramienta deja para hacer después de la respuesta. */
 type Despues = { pedirForma?: PedidoForma };
 
@@ -287,11 +290,12 @@ function herramientas(origen: CanalAsistente, despues: Despues) {
     betaZodTool({
       name: "registrar_pago",
       description:
-        "Marca como pagado uno de los pagos del mes (\"pagué la luz del Express 1\"). pago: qué y dónde, como lo dijo. Sin monto, se toma lo que faltaba; con un monto menor queda pagado en parte. Si hay varios parecidos devuelve las opciones: preguntale cuál y volvé a llamar con el id. forma: con qué pagó, si lo dijo; si no, se usa la de siempre o se le pregunta.",
+        "Marca como pagado uno de los pagos del mes (\"pagué la luz del Express 1\"). pago: qué y dónde, como lo dijo. Sin monto, se toma lo que faltaba. Lo que pagó es el pago completo (el monto del mes pasa a ser ese, más o menos que lo cargado); parcial solo si dijo que es una parte (parcial, a cuenta, en parte). Si hay varios parecidos devuelve las opciones: preguntale cuál y volvé a llamar con el id. forma: con qué pagó, si lo dijo; si no, se usa la de siempre o se le pregunta.",
       inputSchema: z.object({
         pago: z.string().optional(),
         id: z.number().int().optional().describe("El id, si ya sabés cuál es"),
         monto: z.number().optional(),
+        parcial: z.boolean().optional(),
         fecha: z.string().optional().describe("AAAA-MM-DD; sin fecha, hoy"),
         forma: z.string().optional().describe("Con qué pagó, como lo dijo: transferencia, efectivo, la visa… Si lo pagó otra persona por él (\"la contadora pagó el F-931\"), el nombre de esa persona"),
       }),
@@ -307,13 +311,14 @@ function herramientas(origen: CanalAsistente, despues: Despues) {
           if (!formaId) {
             if (!(await formasActivas()).length) return "Error: todavía no cargó sus formas de pago: que las cargue en el panel, en Pagos → Configuración.";
             if (origen === "whatsapp") {
-              despues.pedirForma = { registroId: item.id, monto: p.monto ?? 0, fecha: p.fecha ?? null };
+              despues.pedirForma = { registroId: item.id, monto: p.monto ?? 0, fecha: p.fecha ?? null, parcial: p.parcial };
               return { falta_forma: true, nota: "Le llega una encuesta para elegir con qué lo pagó y ahí queda anotado: no se lo preguntes ni digas que ya quedó pagado. Contestá corto, por ejemplo «Dale, elegí con qué lo pagaste 👇»." };
             }
             return { falta_forma: true, formas: await textoFormas(), nota: "Preguntale con cuál lo pagó y volvé a llamar con forma." };
           }
-          const hecho = await registrarPago(item.id, { monto: p.monto, fecha: p.fecha, formaId });
-          return { pagado: resumirPago(hecho), faltan: (await pagosPendientes()).filter((i) => i.mesPago === hecho.mesPago).map(resumirPago) };
+          const hecho = await registrarPago(item.id, { monto: p.monto, fecha: p.fecha, formaId, parcial: p.parcial });
+          const variacion = hecho.estado === "pagado" && textoVariacion(hecho.resumen?.total ?? hecho.monto, hecho.anterior, hecho.periodo, hecho.moneda);
+          return { pagado: resumirPago(hecho), ...(variacion ? { variacion } : {}), faltan: (await pagosPendientes()).filter((i) => i.mesPago === hecho.mesPago).map(resumirPago) };
         }),
     }),
     betaZodTool({
