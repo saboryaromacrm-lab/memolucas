@@ -17,6 +17,7 @@ import {
   borrarFijo,
   borrarLugar,
   borrarPago,
+  buscarEnPagos,
   buscarPendientes,
   corregirPago,
   crearFijo,
@@ -292,6 +293,47 @@ describe("Pagos", () => {
     ]);
     expect(resumen.mes.porTipo.map((g) => g.nombre)).toEqual(["Negocio", "Personal"]);
     expect(resumen.meses.at(-1)).toMatchObject({ periodo: "2026-11", total: { ARS: 135000 } });
+  });
+
+  it("buscar en todos los meses: agrupado por concepto, del más nuevo al más viejo, con sus números, filtros y CSV", async () => {
+    await crearFijo(fijo(express, { nombre: "Luz", monto: 70000, variable: true, dia: 15, cuenta: "REFSA 7788-1" }));
+    await crearFijo(fijo(casa, { nombre: "Luz", monto: 40000, dia: 15 }));
+    await crearFijo(fijo(casa, { nombre: "Gas", monto: 25000, dia: 15, formaId: efectivo }));
+    for (const m of ["2026-11", "2026-12", "2027-01"]) await verMes(m);
+    await registrarPago((await item("2026-11", "Luz")).id, { monto: 70000, formaId: transferencia });
+    await registrarPago((await verMes("2026-12")).items.find((i) => i.nombre === "Luz" && i.lugar === "Express 1")!.id, { monto: 75000, formaId: transferencia });
+
+    const luz = await buscarEnPagos("LUZ");
+    expect(luz.conceptos.map((c) => `${c.nombre} · ${c.lugar}`).sort()).toEqual(["Luz · Casa", "Luz · Express 1"]);
+    expect(luz.anios).toEqual(["2027", "2026"]);
+    const deExpress = luz.conceptos.find((c) => c.lugar === "Express 1")!;
+    expect(deExpress.meses.map((i) => [i.periodo, i.estado, i.monto])).toEqual([
+      ["2027-01", "pendiente", 75000], // El variable estima lo último pagado.
+      ["2026-12", "pagado", 75000],
+      ["2026-11", "pagado", 70000],
+    ]);
+    expect(deExpress).toMatchObject({ totalPagado: 145000, promedio: 72500, ultimo: { periodo: "2026-12", monto: 75000 }, enElAnio: { desde: "2026-11" } });
+    expect(deExpress.enElAnio!.variacion).toBeCloseTo(5000 / 70000);
+    expect(deExpress.serie).toEqual([{ periodo: "2026-11", monto: 70000 }, { periodo: "2026-12", monto: 75000 }]);
+    expect(deExpress.meses[1].anterior).toEqual({ periodo: "2026-11", monto: 70000 });
+
+    // En cualquier orden, sin tildes, por la cuenta, el monto o la forma con que se pagó.
+    for (const q of ["express luz", "refsa 7788", "75.000", "$ 70000", "transferencia"]) expect((await buscarEnPagos(q)).conceptos.map((c) => c.lugar), q).toEqual(["Express 1"]);
+    expect((await buscarEnPagos("efectivo")).conceptos).toEqual([]); // Gas todavía no se pagó: la forma sugerida no cuenta.
+    expect((await buscarEnPagos("luz", { estado: "porPagar" })).conceptos.find((c) => c.lugar === "Express 1")!.meses.map((i) => i.periodo)).toEqual(["2027-01"]);
+    expect((await buscarEnPagos("luz", { estado: "pagado" })).conceptos.map((c) => c.lugar)).toEqual(["Express 1"]);
+    expect((await buscarEnPagos("luz", { anio: "2026", lugar: casa })).conceptos.map((c) => [c.lugar, c.meses.length])).toEqual([["Casa", 2]]);
+
+    const { app, headers } = await panelConSesion();
+    expect((await app.inject({ url: "/api/pagos/buscar?q=l", headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: "/api/pagos/buscar?q=gas&lugar=general", headers })).json().conceptos).toEqual([]);
+    const csv = await app.inject({ url: "/api/pagos/buscar/exportar?q=luz%20express&estado=pagado", headers });
+    expect(csv.headers["content-disposition"]).toContain("pagos-busqueda.csv");
+    expect(csv.body.trim().split("\r\n").slice(1).map((l) => l.split(";").slice(0, 2).concat(l.split(";")[9]))).toEqual([
+      ["2026-12", "2026-12", "75000,00"],
+      ["2026-11", "2026-11", "70000,00"],
+    ]);
+    await app.close();
   });
 
   it("API: el mes, el CSV y los comprobantes (foto o PDF, cifrados)", async () => {

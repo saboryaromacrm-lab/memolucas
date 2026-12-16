@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aCsv, alertasDelMes, errorDeReparto, esperadoDe, estadoDe, montoDelMes, porcentaje, repartir, sumarMeses, textoVariacion, tocaEnMes, venceEn } from "../src/servicios/pagos-reglas.js";
+import { aCsv, alertasDelMes, coincide, errorDeReparto, esperadoDe, estadoDe, montoDelMes, porcentaje, repartir, resumenDeConcepto, sumarMeses, terminosDe, textoVariacion, tocaEnMes, venceEn } from "../src/servicios/pagos-reglas.js";
 
 describe("reglas de Pagos", () => {
   it("en qué meses toca cada pago según su frecuencia", () => {
@@ -84,5 +84,28 @@ describe("reglas de Pagos", () => {
     ]);
     expect(csv.startsWith("﻿Corresponde a;Se paga en;Vence;Lugar;Tipo;Categoría;Pago")).toBe(true);
     expect(csv).toContain('2026-10;2026-11;10/11/2026;Fontana;Negocio;Alquiler;"Alquiler; local";ARS;800000,00;800000,50;Pagado;09/11/2026;Transferencia;;');
+  });
+
+  it("buscar: palabras sin tildes en cualquier orden, números también en los montos (pesos o centavos)", () => {
+    expect(terminosDe("  Luz  de la ÉXPRESS 1 ")).toEqual([
+      { palabra: "luz", cifras: "" },
+      { palabra: "express", cifras: "" },
+      { palabra: "1", cifras: "1" },
+    ]);
+    expect(terminosDe("$ 493.466,97")).toEqual([{ palabra: "49346697", cifras: "49346697" }]);
+    const [t] = terminosDe("493.466,97");
+    expect(coincide(t, "f-931 coffit", [493466.97])).toBe(true);
+    expect(coincide(terminosDe("493.466")[0], "", [493466.97])).toBe(true);
+    expect(coincide(terminosDe("466")[0], "", [493466.97])).toBe(false); // Desde el comienzo del monto.
+    expect(coincide(terminosDe("931")[0], "f-931 coffit", [])).toBe(true);
+  });
+
+  it("los números de un concepto: total, promedio, último, cuánto varió en el año y la serie", () => {
+    const m = (periodo: string, monto: number, estado: "pagado" | "pendiente" = "pagado") => ({ periodo, estado, monto, pagado: estado === "pagado" ? monto : 0 });
+    const r = resumenDeConcepto([m("2027-01", 130, "pendiente"), m("2026-12", 120), m("2025-12", 100), m("2025-11", 90), m("2026-06", 110)]);
+    expect(r).toMatchObject({ totalPagado: 420, promedio: 105, ultimo: { periodo: "2026-12", monto: 120 }, enElAnio: { desde: "2025-12" } });
+    expect(r.enElAnio!.variacion).toBeCloseTo(0.2);
+    expect(r.serie.map((s) => s.periodo)).toEqual(["2025-11", "2025-12", "2026-06", "2026-12"]);
+    expect(resumenDeConcepto([m("2026-12", 50, "pendiente")])).toEqual({ totalPagado: 0, promedio: null, ultimo: null, enElAnio: null, serie: [] });
   });
 });

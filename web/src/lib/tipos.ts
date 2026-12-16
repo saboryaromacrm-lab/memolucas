@@ -511,6 +511,25 @@ export type CuentaPersona = {
 /** notasIa: lo que la IA de Pagos tiene que saber de tus negocios. */
 /** Una categoría de tu lista: fijos, los pagos fijos que la usan; usos, también los de cada mes. */
 export type CategoriaPago = { id: number; nombre: string; orden: number; fijos: number; usos: number };
+/**
+ * Buscar en Pagos: cada concepto (o suscripción, tarjeta o pago suelto) con lo encontrado, sus meses del más nuevo al
+ * más viejo y sus números (lo pagado en total, el promedio, el último pago, cuánto varió en el año y lo pagado mes a mes).
+ */
+export type ConceptoBuscado = {
+  clave: string;
+  nombre: string;
+  lugar: string;
+  categoria: string;
+  moneda: Moneda;
+  totalPagado: number;
+  promedio: number | null;
+  ultimo: { periodo: string; monto: number } | null;
+  enElAnio: { desde: string; variacion: number | null } | null;
+  serie: { periodo: string; monto: number }[];
+  meses: ItemPago[];
+};
+/** mas: cuántos conceptos más hay (afinando la búsqueda aparecen); anios: los años con algo encontrado. */
+export type BusquedaPagos = { conceptos: ConceptoBuscado[]; mas: number; anios: string[] };
 export type ConfigPagos = { lugares: LugarPago[]; fijos: FijoPago[]; formas: FormaPago[]; categorias: CategoriaPago[]; diasAviso: number; mensajes: boolean; notasIa: string };
 /** Un renglón de lo que hizo una carga con IA. fijoId: el concepto (para abrirlo, si sigue estando). */
 export type LineaCarga = { tipo: "nuevo" | "cambio" | "borrar" | "monto" | "suelto" | "lugar" | "categoria" | "queda"; nombre: string; detalle: string; fijoId?: number };
