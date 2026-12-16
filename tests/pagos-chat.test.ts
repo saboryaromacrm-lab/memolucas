@@ -117,6 +117,7 @@ describe("chat de Pagos", () => {
       "ver_cuentas",
       "mostrar_pagos",
       "proponer_pagado",
+      "proponer_reemplazo",
       "proponer_monto_del_mes",
       "proponer_no_se_paga",
       "proponer_concepto",
@@ -234,6 +235,27 @@ describe("chat de Pagos", () => {
     const comprobante = await app.inject({ method: "GET", url: `/api/pagos/${luz}/comprobante`, headers });
     expect([comprobante.statusCode, comprobante.headers["content-type"]]).toEqual([200, "image/webp"]);
 
+    // Un comprobante de un mes que ya figura pagado: lo avisa y propone reemplazar ese pago.
+    guion.mockReturnValueOnce({
+      llamadas: [
+        { name: "proponer_pagado", input: { pago_id: luzNov, monto: 30500, comprobante: 1 } },
+        { name: "proponer_reemplazo", input: { pago_id: luzNov, monto: 30500, fecha: "2026-12-09", forma: "mercado pago", comprobante: 1 } },
+      ],
+      responder: (r) => ((resultados = r), "La de noviembre ya figura pagada con $ 30.000: ¿la reemplazo?"),
+    });
+    const ya = await mandar([{ nombre: "vep.png", datos: foto, tipo: "image/png" }], "asentá este");
+    expect(resultados[0]).toContain("ya figura pagado: $ 30.000,00 el 14/11 con Mercado Pago");
+    const [reemplazo] = ya.json().propuestas;
+    expect(reemplazo).toMatchObject({
+      tipo: "reemplazar",
+      pagoId: luzNov,
+      monto: 30500,
+      formaId: mp,
+      texto: "Reemplazar el pago de Luz · Casa (noviembre 2026) ($ 30.000,00 el 14/11 con Mercado Pago) por $ 30.500,00 con Mercado Pago, el 09/12 (con el comprobante).",
+    });
+    await api("PUT", `pagos/${luzNov}/pago`, { monto: 30500, fecha: "2026-12-09", formaId: mp, reemplazar: true });
+    expect((await api("GET", "pagos/mes?periodo=2026-11&por=pago")).items[0]).toMatchObject({ id: luzNov, estado: "pagado", monto: 30500, pagos: [{ monto: 30500, fecha: "2026-12-09" }] });
+
     // Lo que no lee (un Word) no se manda; más de 5, tampoco.
     const word = await mandar([{ nombre: "contrato.docx", datos: Buffer.from("PK\x03\x04 un word"), tipo: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }]);
     expect([word.statusCode, word.json().error]).toEqual([400, "«contrato.docx»: el chat lee fotos y PDF. Para guardarlo, usá Documentos."]);
@@ -243,14 +265,14 @@ describe("chat de Pagos", () => {
     // Solo la foto, sin escribir nada: el mensaje queda sin texto (se ve la miniatura).
     guion.mockReturnValueOnce({ llamadas: [], responder: () => "¿Qué querés hacer con esta foto?" });
     expect((await mandar([{ nombre: "captura.png", datos: foto, tipo: "image/png" }], "")).statusCode).toBe(200);
-    expect((guion.mock.calls[1][0].messages.at(-1)!.content as Bloque[])[1].text).toMatch(/\]\n\[Adjuntó: 1\. captura\.webp\]$/);
+    expect((guion.mock.calls.at(-1)![0].messages.at(-1)!.content as Bloque[])[1].text).toMatch(/\]\n\[Adjuntó: 1\. captura\.webp\]$/);
     expect((await api("GET", "pagos/chat")).mensajes.at(-2)).toMatchObject({ texto: "", adjuntos: [{ nombre: "captura.webp" }] });
 
     // Lo adjuntado antes no se vuelve a mandar a la IA: queda anotado.
     guion.mockReturnValueOnce({ llamadas: [], responder: () => "De nada 🙌" });
     await api("POST", "pagos/chat", { texto: "gracias", periodo: "2026-12", por: "pago" });
-    expect(guion.mock.calls[2][0].messages[0].content).toBe("pagué la luz con mercado pago\n[Adjuntó: comprobante.webp, resumen.pdf]");
-    expect(guion.mock.calls[2][0].messages.at(-3)!.content).toBe("[Adjuntó: captura.webp]");
+    expect(guion.mock.calls.at(-1)![0].messages[0].content).toBe("pagué la luz con mercado pago\n[Adjuntó: comprobante.webp, resumen.pdf]");
+    expect(guion.mock.calls.at(-1)![0].messages.at(-3)!.content).toBe("[Adjuntó: captura.webp]");
 
     // Nueva conversación: los archivos se van con ella.
     await api("DELETE", "pagos/chat");

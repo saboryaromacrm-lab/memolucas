@@ -238,6 +238,8 @@ export type SueltoChat = { nombre: string; lugarId: number | null; tipo: TipoLug
 /** Un cambio que propone el chat de Pagos, para confirmar con un botón. texto: qué hace. */
 export type PropuestaChat = { texto: string } & (
   | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; parcial: boolean; comprobante?: AdjuntoDe }
+  /** El mes figuraba pagado y no era: queda solo con este pago. */
+  | { tipo: "reemplazar"; pagoId: number; monto: number; fecha: string; formaId: number; comprobante?: AdjuntoDe }
   | { tipo: "monto"; pagoId: number; monto: number | null; vence: string | null; nota: string | null }
   | { tipo: "omitir"; pagoId: number }
   | { tipo: "concepto"; fijo: FijoPropuesto; desde: string }
