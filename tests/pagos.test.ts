@@ -132,6 +132,10 @@ describe("Pagos", () => {
     // Solo si dice que es una parte queda en parte; el pago siguiente lo cierra.
     expect(await registrarPago(alquiler.id, { monto: 300000, formaId: efectivo, parcial: true })).toMatchObject({ estado: "parcial", monto: 650000, falta: 350000, forma: "Efectivo" });
     expect(await registrarPago(alquiler.id)).toMatchObject({ estado: "pagado", pagado: 650000 });
+    // Lo que figuraba pagado no era: se reemplaza por un solo pago.
+    const reemplazado = await corregirPago(alquiler.id, { monto: 640000, fecha: "2026-11-20", formaId: transferencia, reemplazar: true });
+    expect(reemplazado).toMatchObject({ estado: "pagado", monto: 640000, pagado: 640000, pagadoEn: "2026-11-20", forma: "Transferencia" });
+    expect(reemplazado.pagos).toHaveLength(1);
 
     // El variable: lo pagado es el monto del mes, los meses que vienen lo estiman y lo comparan con eso.
     const luz = await item("2026-11", "Luz");
@@ -563,6 +567,18 @@ describe("Pagos", () => {
     ]);
   });
 
+  it("pasar a mes vencido: el del mes pasado sin pagar pasa a pagarse en este, y el de este en el siguiente", async () => {
+    const f931 = (await crearFijo(fijo(express, { nombre: "F-931", monto: 450000, dia: 15, desde: "2026-11" }))).id;
+    await verMes("2026-11");
+    r.ir(local("2026-12-10T08:00"));
+    expect(await item("2026-12", "F-931")).toMatchObject({ periodo: "2026-12", mesPago: "2026-12" });
+    const f = (await listarFijos()).find((x) => x.id === f931)!;
+    await actualizarFijo(f931, { ...f, desfase: 1 });
+    expect(await item("2026-12", "F-931")).toMatchObject({ periodo: "2026-11", mesPago: "2026-12", vence: "2026-12-15", estado: "pendiente" });
+    expect(await item("2027-01", "F-931")).toMatchObject({ periodo: "2026-12", mesPago: "2027-01", vence: "2027-01-15" });
+    expect((await verMes("2026-11")).items.some((i) => i.nombre === "F-931")).toBe(false);
+  });
+
   it("el estimado de un variable es lo último pagado; sin pagos, el monto aproximado", async () => {
     const luz = (await crearFijo(fijo(express, { nombre: "Luz", monto: 50000, variable: true }))).id;
     const alquiler = (await crearFijo(fijo(express, { nombre: "Alquiler", monto: 650000 }))).id;
@@ -824,11 +840,12 @@ describe("Pagos", () => {
     expect(csv.body).toContain("2026-10;2026-11;10/11/2026;Express 1;Negocio;Sueldos y cargas;F-931");
     await app.close();
 
-    // Pasar el monotributo a mes vencido: el de noviembre se paga en diciembre (vence el 20/12).
+    // Pasar el monotributo a mes vencido: el de noviembre se paga en diciembre (vence el 20/12), y el de octubre, que
+    // no se pagó, en noviembre.
     const m = (await listarFijos()).find((f) => f.id === mono)!;
     await actualizarFijo(mono, { ...m, desfase: 1 });
     expect(await item("2026-12", "Monotributo")).toMatchObject({ periodo: "2026-11", vence: "2026-12-20" });
-    expect((await verMes("2026-11")).items.some((i) => i.nombre === "Monotributo")).toBe(false);
+    expect((await verMes("2026-11")).items.filter((i) => i.nombre === "Monotributo").map((i) => [i.periodo, i.vence])).toEqual([["2026-10", "2026-11-20"]]);
 
     // El aviso por WhatsApp dice de qué mes es (el de noviembre ya estima lo pagado en octubre).
     const wa = enviadorFalso();

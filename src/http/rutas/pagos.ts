@@ -243,8 +243,10 @@ export const rutasPagos: FastifyPluginAsync = async (app) => {
   app.post("/pagos/:id/pagar", async (req) =>
     registrarPago(Id.parse(req.params).id, z.object({ monto: Monto.optional(), fecha: Fecha.optional(), formaId: IdForma, parcial: z.boolean().optional() }).parse(req.body ?? {})),
   );
-  /** Corregir un pago ya hecho: la última parte (monto y fecha) y con qué se pagó. */
-  app.put("/pagos/:id/pago", async (req) => corregirPago(Id.parse(req.params).id, z.object({ monto: Monto, fecha: Fecha, formaId: IdForma, parcial: z.boolean().optional() }).parse(req.body)));
+  /** Corregir un pago ya hecho: la última parte (monto y fecha) y con qué se pagó; reemplazar: el mes queda solo con este pago. */
+  app.put("/pagos/:id/pago", async (req) =>
+    corregirPago(Id.parse(req.params).id, z.object({ monto: Monto, fecha: Fecha, formaId: IdForma, parcial: z.boolean().optional(), reemplazar: z.boolean().optional() }).parse(req.body)),
+  );
   app.post("/pagos/:id/desmarcar", async (req) => {
     await desmarcarPago(Id.parse(req.params).id);
     return { ok: true };

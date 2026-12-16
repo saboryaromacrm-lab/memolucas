@@ -205,8 +205,9 @@ export async function crearFijo(e: EntradaFijo) {
 }
 
 /**
- * Los cambios llegan a los pagos de este mes en adelante que todavía no se pagaron (con la boleta cargada, el monto
- * del mes queda); los meses que ya no tocan se sacan.
+ * Los cambios llegan a los pagos sin pagar que se pagan de este mes en adelante, antes o después del cambio (al pasar a
+ * mes vencido, el del mes pasado se paga en este); con la boleta cargada, el monto del mes queda. Los meses que ya no
+ * tocan se sacan.
  */
 export async function actualizarFijo(id: number, e: EntradaFijo) {
   if (!e.nombre.trim()) throw new ErrorUsuario("Falta el nombre del pago.");
@@ -217,7 +218,17 @@ export async function actualizarFijo(id: number, e: EntradaFijo) {
     .where(eq(pagoFijo.id, id))
     .returning();
   if (!f) throw new ErrorUsuario("Ese pago ya no existe.");
-  for (const r of await pendientesDesdeHoy(id)) {
+  const afectados = await db
+    .select()
+    .from(pagoMes)
+    .where(
+      and(
+        eq(pagoMes.fijoId, id),
+        inArray(pagoMes.estado, ["pendiente", "omitido"]),
+        or(gte(pagoMes.mesPago, mesActual()), gte(pagoMes.periodo, sumarMeses(mesActual(), -f.desfase))),
+      ),
+    );
+  for (const r of afectados) {
     const d = abrirMes(r.datosCifrados);
     if (!tocaEnMes(f, r.periodo) && d.boleta === null) {
       await borrarFila(r);
@@ -225,11 +236,14 @@ export async function actualizarFijo(id: number, e: EntradaFijo) {
     }
     const esperado = esperadoDe({ monto: e.monto, variable: e.variable }, await montosAnteriores(id, r.periodo));
     const mesPago = sumarMeses(r.periodo, f.desfase);
+    const vence = f.dia ? venceEn(f.dia, mesPago) : null;
     await db
       .update(pagoMes)
       .set({
         mesPago,
-        vence: f.dia ? venceEn(f.dia, mesPago) : null,
+        vence,
+        // Otro vencimiento: los avisos vuelven a salir.
+        ...(vence !== r.vence ? { avisoPrevioEnviado: false, avisoDiaEnviado: false } : {}),
         lugarId: f.lugarId,
         alcance: f.alcance,
         tipo: f.tipo,
@@ -704,16 +718,18 @@ export async function registrarPago(id: number, p: { monto?: number; fecha?: str
 
 /**
  * Corregir un pago ya hecho (lo asentaste después, con otra forma, otro monto): cambia la última parte pagada y la
- * forma de pago, sin desmarcarlo. parcial: si es una parte (sin decirlo, queda como estaba).
+ * forma de pago, sin desmarcarlo. parcial: si es una parte (sin decirlo, queda como estaba). reemplazar: el mes queda
+ * solo con este pago, el completo (lo que figuraba pagado no era).
  */
-export async function corregirPago(id: number, c: { monto: number; fecha: string; formaId: number; parcial?: boolean }) {
+export async function corregirPago(id: number, c: { monto: number; fecha: string; formaId: number; parcial?: boolean; reemplazar?: boolean }) {
   const r = await obtener(id);
   const d = abrirMes(r.datosCifrados);
   if (!d.pagos.length || (r.estado !== "pagado" && r.estado !== "parcial")) throw new ErrorUsuario("Ese pago todavía no está pagado.");
   if (!(c.monto > 0)) throw new ErrorUsuario("Falta el monto que pagaste.");
   if (c.formaId !== r.formaId) await formaActiva(c.formaId);
-  const pagos = [...d.pagos.slice(0, -1), { monto: c.monto, fecha: c.fecha, formaId: c.formaId }];
-  await db.update(pagoMes).set({ ...conPagos(d, pagos, c.parcial ?? !!d.parcial), pagadoEn: c.fecha, formaId: c.formaId, actualizadoEn: new Date() }).where(eq(pagoMes.id, id));
+  const pago = { monto: c.monto, fecha: c.fecha, formaId: c.formaId };
+  const pagos = c.reemplazar ? [pago] : [...d.pagos.slice(0, -1), pago];
+  await db.update(pagoMes).set({ ...conPagos(d, pagos, c.reemplazar ? false : (c.parcial ?? !!d.parcial)), pagadoEn: c.fecha, formaId: c.formaId, actualizadoEn: new Date() }).where(eq(pagoMes.id, id));
   if (r.tarjetaId) await marcarPago(r.tarjetaId, totalPagado(pagos));
   await reestimar(r.fijoId, r.periodo);
   avisar();

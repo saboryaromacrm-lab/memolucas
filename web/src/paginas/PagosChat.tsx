@@ -188,6 +188,10 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
       const monto = p.monto ?? faltaDe(i);
       pedido = () => post(`/api/pagos/${i.id}/pagar`, { fecha: p.fecha, formaId: p.formaId, parcial: p.parcial, ...(p.monto !== null ? { monto: p.monto } : {}) });
       texto = textoPagado(i, monto, forma(p.formaId), p.parcial && monto + 0.5 < faltaDe(i));
+    } else if (p.tipo === "reemplazar") {
+      pedido = () => put(`/api/pagos/${i.id}/pago`, { monto: p.monto, fecha: p.fecha, formaId: p.formaId, reemplazar: true });
+      const v = variacionDe(i, i.resumen ? i.resumen.total : p.monto);
+      texto = `✅ Listo: reemplacé el pago de ${cual(i)} (${soloMes(i.periodo)}): ahora es ${plata(p.monto, i.moneda)}${forma(p.formaId) ? ` con ${forma(p.formaId)}` : ""}.${v ? ` ${v.texto}` : ""}`;
     } else if (p.tipo === "monto") {
       const cambios = { ...(p.monto !== null ? { monto: p.monto } : {}), ...(p.vence ? { vence: p.vence } : {}), ...(p.nota !== null ? { nota: p.nota } : {}) };
       pedido = () => put(`/api/pagos/${i.id}`, cambios);
@@ -197,7 +201,7 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
       texto = `✅ Listo: ${cual(i)} no se paga en ${soloMes(i.periodo)}.`;
     }
     if ((await accion(pedido, "Listo")) === undefined) return;
-    if (p.tipo === "pagar") await guardarComprobante(i.id, p.comprobante);
+    if (p.tipo === "pagar" || p.tipo === "reemplazar") await guardarComprobante(i.id, p.comprobante);
     asentar({ texto, pagos: [i.id], propuesta: de });
   };
 
@@ -265,10 +269,10 @@ export function PagosChat({ periodo, por, onVer, onCerrar }: { periodo: string; 
                 </div>
               </div>
             )}
-            {/* Un pago que tiene una propuesta de pagarlo no va también como tarjeta: confunde con el monto de antes. */}
+            {/* Un pago que tiene una propuesta de pagarlo (o de reemplazar su pago) no va también como tarjeta: confunde con el monto de antes. */}
             {m.pagos.flatMap((id) => {
               const i = items.get(id);
-              if (m.propuestas.some((p) => p.tipo === "pagar" && p.pagoId === id)) return [];
+              if (m.propuestas.some((p) => (p.tipo === "pagar" || p.tipo === "reemplazar") && p.pagoId === id)) return [];
               return i ? [<Tarjeta key={id} i={i} por={por} onPagar={() => setPagar({ i })} onEditar={() => setEditar(i)} onVer={() => onVer(i)} />] : [];
             })}
             {m.propuestas.map((p, k) => (
