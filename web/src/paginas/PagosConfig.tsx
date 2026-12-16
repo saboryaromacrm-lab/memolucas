@@ -209,7 +209,7 @@ function FilaFijo({ f, config, detalle, onEditar, onBorrar }: { f: FijoPago; con
       <div className="text-right text-sm tabular-nums text-slate-900 sm:text-left">
         {f.variable && "~ "}
         {f.estimado ? plata(f.estimado, f.moneda) : "Sin monto"}
-        <div className="text-[11px] text-slate-400">{!f.variable ? "fijo" : f.estimado && f.estimado !== f.monto ? "promedio de lo pagado" : "variable"}</div>
+        <div className="text-[11px] text-slate-400">{!f.variable ? "fijo" : f.estimado && f.estimado !== f.monto ? "lo último pagado" : "variable"}</div>
       </div>
       <div className="text-xs text-slate-600">
         {f.dia ? `Día ${f.dia}` : "Sin vto."} · {FRECUENCIAS_PAGO[f.frecuencia].toLowerCase()}{f.desfase ? " · mes vencido" : ""}

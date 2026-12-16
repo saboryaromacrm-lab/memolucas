@@ -129,12 +129,16 @@ describe("Pagos", () => {
     expect(await registrarPago(alquiler.id)).toMatchObject({ estado: "pagado", pagado: 650000, falta: 0, pagadoEn: "2026-11-26" });
     await expect(registrarPago(alquiler.id)).rejects.toThrow("ya está marcado");
     await desmarcarPago(alquiler.id);
-    expect(await registrarPago(alquiler.id, { monto: 300000, formaId: efectivo })).toMatchObject({ estado: "parcial", falta: 350000, forma: "Efectivo" });
+    // Solo si dice que es una parte queda en parte; el pago siguiente lo cierra.
+    expect(await registrarPago(alquiler.id, { monto: 300000, formaId: efectivo, parcial: true })).toMatchObject({ estado: "parcial", monto: 650000, falta: 350000, forma: "Efectivo" });
     expect(await registrarPago(alquiler.id)).toMatchObject({ estado: "pagado", pagado: 650000 });
 
+    // El variable: lo pagado es el monto del mes, los meses que vienen lo estiman y lo comparan con eso.
     const luz = await item("2026-11", "Luz");
+    expect((await item("2026-12", "Luz")).monto).toBe(70000);
     await registrarPago(luz.id, { monto: 96200 });
-    expect((await item("2026-12", "Luz")).monto).toBe(96200);
+    expect(await item("2026-12", "Luz")).toMatchObject({ monto: 96200, anterior: { periodo: "2026-11", monto: 96200 } });
+    expect((await item("2026-11", "Luz")).anterior).toBeNull();
 
     await omitirPago((await item("2026-12", "Alquiler")).id, true);
     const dic = await verMes("2026-12");
@@ -227,23 +231,28 @@ describe("Pagos", () => {
     expect((await buscarPendientes("contador fontana")).map((i) => i.nombre)).toEqual(["Contador"]);
   });
 
-  it("pagar más que lo cargado: el monto del mes pasa a ser lo pagado (repartido con sus partes) y corregir el pago lo sigue", async () => {
+  it("cada pago es el completo: el monto del mes pasa a ser lo pagado, más o menos que lo cargado (repartido con sus partes); en parte solo si se dice", async () => {
     const fontana = (await crearLugar({ nombre: "Fontana", tipo: "negocio" })).id;
     const reparto = [express, fontana].map((lugarId) => ({ lugarId, porcentaje: null }));
     await crearFijo({ ...fijo(express, { nombre: "F-931", categoria: "Impuestos", monto: 2896003, dia: 10 }), alcance: "repartido", lugarId: null, reparto });
     const [f931] = (await verMes("2026-11")).items;
 
     const pagado = await registrarPago(f931.id, { monto: 3069715.69, formaId: transferencia });
-    expect(pagado).toMatchObject({ estado: "pagado", monto: 3069715.69, pagado: 3069715.69, falta: 0, esperado: 2896003, boleta: 3069715.69 });
+    expect(pagado).toMatchObject({ estado: "pagado", monto: 3069715.69, pagado: 3069715.69, falta: 0, esperado: 2896003, boleta: null });
     expect(pagado.partes.map((p) => p.monto)).toEqual([1534857.85, 1534857.84].map((m) => expect.closeTo(m, 1)));
 
-    // Me equivoqué al tipearlo: el monto del mes lo sigue (nunca baja de lo cargado).
-    expect(await corregirPago(f931.id, { monto: 2950000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 2950000, boleta: 2950000 });
-    expect(await corregirPago(f931.id, { monto: 2800000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "parcial", monto: 2896003, boleta: null, falta: 96003 });
+    // Me equivoqué al tipearlo: el monto del mes lo sigue, también para abajo.
+    expect(await corregirPago(f931.id, { monto: 2950000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 2950000 });
+    expect(await corregirPago(f931.id, { monto: 2800000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 2800000, falta: 0 });
+    // Era una parte: queda en parte con lo cargado, y sigue así al corregirlo sin decir nada.
+    expect(await corregirPago(f931.id, { monto: 2800000, fecha: "2026-11-10", formaId: transferencia, parcial: true })).toMatchObject({ estado: "parcial", monto: 2896003, falta: 96003 });
+    expect(await corregirPago(f931.id, { monto: 2700000, fecha: "2026-11-10", formaId: transferencia })).toMatchObject({ estado: "parcial", falta: 196003 });
+    await desmarcarPago(f931.id);
+    expect(await registrarPago(f931.id, { monto: 2700000, formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 2700000 });
 
-    // Menos que lo cargado: queda en parte, como siempre.
+    // Un suelto con menos que lo cargado: también es el pago completo.
     const gas = await crearSuelto({ nombre: "Gas", lugarId: express, categoria: "Servicios", monto: 10000, moneda: "ARS", fecha: "2026-11-05", formaId: null, nota: "", pagado: false });
-    expect(await registrarPago(gas.id, { monto: 4000, formaId: efectivo })).toMatchObject({ estado: "parcial", monto: 10000, falta: 6000 });
+    expect(await registrarPago(gas.id, { monto: 4000, formaId: efectivo })).toMatchObject({ estado: "pagado", monto: 4000, falta: 0, anterior: null });
   });
 
   it("sin vencimiento: va al final de lo que falta, nunca queda vencido ni se avisa antes, y sí entra en lo que falta del mes", async () => {
@@ -541,8 +550,8 @@ describe("Pagos", () => {
     await pagarSuscripcionCon(netflix.id, visa.id);
     expect((await item("2026-12", "Netflix")).formaId).toBe(formaVisa);
 
-    // Lo asentaste mal: se corrige forma, fecha y monto sin desmarcarlo (con menos, queda en parte).
-    expect(await corregirPago(nov.id, { monto: 50000, fecha: "2026-11-18", formaId: transferencia })).toMatchObject({ estado: "parcial", pagado: 50000, pagadoEn: "2026-11-18", forma: "Transferencia" });
+    // Lo asentaste mal: se corrige forma, fecha y monto sin desmarcarlo (con menos, sigue pagado: es lo que pagaste).
+    expect(await corregirPago(nov.id, { monto: 50000, fecha: "2026-11-18", formaId: transferencia })).toMatchObject({ estado: "pagado", monto: 50000, pagado: 50000, pagadoEn: "2026-11-18", forma: "Transferencia" });
     await expect(corregirPago((await item("2026-12", "Luz")).id, { monto: 1, fecha: "2026-12-01", formaId: efectivo })).rejects.toThrow("todavía no está pagado");
 
     // Un pago suelto ya pagado necesita la forma.
@@ -554,14 +563,14 @@ describe("Pagos", () => {
     ]);
   });
 
-  it("el estimado de un variable es el promedio de lo pagado; sin pagos, el monto aproximado", async () => {
+  it("el estimado de un variable es lo último pagado; sin pagos, el monto aproximado", async () => {
     const luz = (await crearFijo(fijo(express, { nombre: "Luz", monto: 50000, variable: true }))).id;
     const alquiler = (await crearFijo(fijo(express, { nombre: "Alquiler", monto: 650000 }))).id;
     const estimado = async (id: number) => (await listarFijos()).find((f) => f.id === id)!.estimado;
     expect(await estimado(luz)).toBe(50000);
     await registrarPago((await item("2026-11", "Luz")).id, { monto: 70000 });
     await registrarPago((await item("2026-12", "Luz")).id, { monto: 90000 });
-    expect(await estimado(luz)).toBe(80000);
+    expect(await estimado(luz)).toBe(90000);
     expect(await estimado(alquiler)).toBe(650000);
   });
 
@@ -598,7 +607,7 @@ describe("Pagos", () => {
     await crearFijo(fijo(express, { nombre: "IPS", monto: 26930 }));
     // El F-931 lo pagó ella entero; el IPS, una parte ella y el resto vos.
     await registrarPago((await item("2026-11", "F-931")).id, { formaId: pagoElla.id, fecha: "2026-11-10" });
-    await registrarPago((await item("2026-11", "IPS")).id, { monto: 10000, formaId: pagoElla.id, fecha: "2026-11-11" });
+    await registrarPago((await item("2026-11", "IPS")).id, { monto: 10000, formaId: pagoElla.id, fecha: "2026-11-11", parcial: true });
     await registrarPago((await item("2026-11", "IPS")).id, { formaId: efectivo, fecha: "2026-11-12" });
     // Le pagaste 300 mil por transferencia: no con «Lo pagó: …».
     await expect(pagarAPersona(contadora.id, { monto: 1, fecha: "2026-11-20", formaId: pagoElla.id, nota: "" })).rejects.toThrow("Elegí con qué le pagaste vos");
@@ -821,11 +830,11 @@ describe("Pagos", () => {
     expect(await item("2026-12", "Monotributo")).toMatchObject({ periodo: "2026-11", vence: "2026-12-20" });
     expect((await verMes("2026-11")).items.some((i) => i.nombre === "Monotributo")).toBe(false);
 
-    // El aviso por WhatsApp dice de qué mes es.
+    // El aviso por WhatsApp dice de qué mes es (el de noviembre ya estima lo pagado en octubre).
     const wa = enviadorFalso();
     r.ir(local("2026-12-07T10:00"));
     await avisarPagos();
-    expect(wa.enviados[0].texto).toContain("• F-931 (de noviembre) · Express 1 — $ 450.000,00 · vence en 3 días");
+    expect(wa.enviados[0].texto).toContain("• F-931 (de noviembre) · Express 1 — $ 493.430,00 · vence en 3 días");
     // La observación del concepto (la de todos los meses) se ve en cada pago, junto con la de ese pago.
     const f = (await listarFijos()).find((x) => x.id === f931)!;
     await actualizarFijo(f931, { ...f, nota: "Plan 4410" });

@@ -237,7 +237,7 @@ export type SuscripcionDelResumen = AlcanceDe & {
 export type SueltoChat = { nombre: string; lugarId: number | null; tipo: TipoLugar; categoria: string; monto: number; moneda: "ARS" | "USD"; fecha: string; nota: string; pagado: boolean; formaId: number | null };
 /** Un cambio que propone el chat de Pagos, para confirmar con un botón. texto: qué hace. */
 export type PropuestaChat = { texto: string } & (
-  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; comprobante?: AdjuntoDe }
+  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; parcial: boolean; comprobante?: AdjuntoDe }
   | { tipo: "monto"; pagoId: number; monto: number | null; vence: string | null; nota: string | null }
   | { tipo: "omitir"; pagoId: number }
   | { tipo: "concepto"; fijo: FijoPropuesto; desde: string }
@@ -385,6 +385,8 @@ export type ItemPago = {
   resumen: { total: number; pagado: number; enSuscripciones: number } | null;
   /** Tipo del comprobante (image/webp o application/pdf), o null si no tiene. */
   comprobante: string | null;
+  /** Lo pagado la última vez antes de este mes (el mismo concepto, suscripción o tarjeta), para ver cuánto varió. */
+  anterior: { periodo: string; monto: number } | null;
 };
 
 export type MesPagos = {
@@ -429,7 +431,7 @@ export type FijoPago = {
   cuenta: string;
   avisoDias: number | null;
   nota: string;
-  /** Lo que se estima por vez: el monto o, si es variable, el promedio de lo último pagado. */
+  /** Lo que se estima por vez: el monto o, si es variable, lo último pagado. */
   estimado: number;
 };
 

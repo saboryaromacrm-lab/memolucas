@@ -7,7 +7,7 @@ import { Boton, Cargando, Deslizable, MenuAcciones, Modal, Vacio, useAccion } fr
 import { api, del, post, put } from "../lib/api";
 import { ahora } from "../lib/fechas";
 import { aCampo, aNumero, plata } from "../lib/numeros";
-import { diaMes, nombreMes, plataTotales, soloMes } from "../lib/pagos";
+import { diaMes, nombreMes, plataTotales, soloMes, variacionDe } from "../lib/pagos";
 import { useSuscripciones } from "../lib/suscripciones";
 import type { ConfigPagos, FormaPago, ItemPago, MesPagos, PartePago, PorMes, SueltoChat } from "../lib/tipos";
 import { CampoObservacion, ElegirCategoria } from "./PagosFijo";
@@ -257,6 +257,24 @@ function Cifra({ titulo, valor, detalle, color, children }: { titulo: string; va
 /** Lo que falta pagarle: del resumen de una tarjeta, el total (aunque el mes no cuente lo que ya está en Suscripciones). */
 export const faltaDe = (i: ItemPago) => (i.resumen ? Math.max(0, i.resumen.total - i.resumen.pagado) : i.falta);
 
+/** Debajo del monto: de cuánto es la parte, lo que falta, lo que se le pagó al resumen, o cuánto varió contra la última vez. */
+export function DebajoDelMonto({ i, parte }: { i: ItemPago; parte?: PartePago }) {
+  const v = i.estado === "pagado" && !parte ? variacionDe(i, i.resumen?.total ?? i.monto) : null;
+  const texto = parte
+    ? `de ${plata(i.monto, i.moneda)}`
+    : i.estado === "parcial"
+      ? `falta ${plata(faltaDe(i), i.moneda)}`
+      : i.estado === "pagado" && i.resumen && i.resumen.pagado + 0.5 < i.resumen.total
+        ? `pagaste ${plata(i.resumen.pagado, i.moneda)}`
+        : (v?.corto ?? (i.boleta !== null ? "de la boleta" : ""));
+  const color = texto === v?.corto && v.dif ? (v.dif > 0 ? "text-red-600" : "text-emerald-600") : "text-slate-400";
+  return (
+    <div className={`text-[11px] ${color}`} title={texto === v?.corto ? v.texto : undefined}>
+      {texto}
+    </div>
+  );
+}
+
 /** La suscripción de un pago, para cambiar dónde va. */
 function DondeVaDe({ id, onCerrar }: { id: number; onCerrar: () => void }) {
   const s = useSuscripciones().datos?.suscripciones.find((x) => x.id === id);
@@ -302,9 +320,7 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
       <div className="text-right sm:col-start-4 sm:row-start-1">
         {/* El resumen de una tarjeta muestra lo que hay que pagarle (el total). */}
         <div className="font-semibold tabular-nums text-slate-900">{plata(parte?.monto ?? i.resumen?.total ?? i.monto, i.moneda)}</div>
-        <div className="text-[11px] text-slate-400">
-          {parte ? `de ${plata(i.monto, i.moneda)}` : i.estado === "parcial" ? `falta ${plata(faltaDe(i), i.moneda)}` : i.boleta !== null ? "de la boleta" : ""}
-        </div>
+        <DebajoDelMonto i={i} parte={parte} />
       </div>
       <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 sm:col-start-3 sm:row-start-1">
         <span className={`sm:hidden ${i.vencido ? "font-medium text-red-600" : ""}`}>{i.vence ? diaMes(i.vence) : "Sin vto."} ·</span>
@@ -336,7 +352,8 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
 
 /**
  * Marcar pagado: con qué (la de siempre o la última, ya marcada), cuándo (hoy, se puede cambiar) y cuánto (lo que
- * falta; con menos queda en parte). corregir: un pago ya hecho, sin desmarcarlo (cambia la última parte).
+ * falta). Lo que pagás es el pago completo: el monto del mes pasa a ser ese; con «Es un pago parcial» queda en parte.
+ * corregir: un pago ya hecho, sin desmarcarlo (cambia la última parte).
  */
 export function ModalPago({
   i,
@@ -361,18 +378,21 @@ export function ModalPago({
   const [monto, setMonto] = useState(aCampo(corregir ? (ultima?.monto ?? i.pagado) : falta, true));
   const accion = useAccion();
   const n = aNumero(monto);
+  const [parcial, setParcial] = useState(corregir && i.estado === "parcial");
   const listo = n !== null && n > 0 && formaId !== null && !!fecha;
-  // Más que lo cargado: el monto del mes pasa a ser lo pagado (el resumen de una tarjeta no cambia).
-  const pagadoAl = n === null ? null : i.pagado - (corregir ? (ultima?.monto ?? 0) : 0) + n;
-  const sube = !i.resumen && pagadoAl !== null && pagadoAl > i.monto + 0.5;
+  // Lo cargado (la boleta o lo estimado; del resumen de una tarjeta, su total) y lo pagado con este monto.
+  const cargado = i.resumen?.total ?? i.boleta ?? i.esperado;
+  const pagadoAl = n === null ? null : (i.resumen?.pagado ?? i.pagado) - (corregir ? (ultima?.monto ?? 0) : 0) + n;
+  const queda = parcial && pagadoAl !== null && pagadoAl + 0.5 < cargado;
+  // Completo: el monto del mes pasa a ser lo pagado (el resumen de una tarjeta no cambia: lo que falta pasa al próximo).
+  const variacion = pagadoAl !== null && !queda ? variacionDe(i, i.resumen ? i.resumen.total : pagadoAl) : null;
   const guardar = async () => {
     if (!listo) return;
-    const parte = !corregir && n + 0.5 < falta;
     const ok = corregir
-      ? await accion(() => put(`/api/pagos/${i.id}/pago`, { monto: n, fecha, formaId }), "Pago corregido")
-      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId }), parte ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
+      ? await accion(() => put(`/api/pagos/${i.id}/pago`, { monto: n, fecha, formaId, parcial }), "Pago corregido")
+      : await accion(() => post(`/api/pagos/${i.id}/pagar`, { monto: n, fecha, formaId, parcial }), queda ? "Anotado: pagado en parte" : `${i.nombre} · ${i.lugar}: pagado`);
     if (!ok) return;
-    onGuardado?.({ monto: n, formaId, parte });
+    onGuardado?.({ monto: n, formaId, parte: queda });
     onCerrar();
   };
   const atajo = (valor: string, texto: string) => (
@@ -412,13 +432,26 @@ export function ModalPago({
           <span className="etiqueta">¿Cuánto?</span>
           <input className="campo" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} />
           <span className="mt-1 block text-xs text-slate-500">
-            {sube
-              ? `Es más que lo cargado (${plata(i.monto, i.moneda)}): el monto del mes pasa a ${plata(pagadoAl!, i.moneda)}.`
-              : corregir
-              ? i.pagos.length > 1
-                ? `Se pagó en ${i.pagos.length} partes: esto corrige la última.`
-                : `Del total de ${plata(i.resumen?.total ?? i.monto, i.moneda)}.`
-              : `Falta ${plata(falta, i.moneda)}. Si pagás menos, queda pagado en parte y después sumás el resto.`}
+            {corregir && i.pagos.length > 1 && `Se pagó en ${i.pagos.length} partes: esto corrige la última. `}
+            {pagadoAl === null
+              ? ""
+              : queda
+                ? `Queda en parte: faltan ${plata(cargado - pagadoAl, i.moneda)}.`
+                : i.resumen
+                  ? pagadoAl + 0.5 < cargado
+                    ? `Queda pagado: lo que falta del resumen (${plata(cargado - pagadoAl, i.moneda)}) pasa al próximo.`
+                    : (variacion?.texto ?? "")
+                  : `Es el pago completo: el monto del mes pasa a ${plata(pagadoAl, i.moneda)}.`}
+          </span>
+          {variacion && !i.resumen && (
+            <span className={`mt-0.5 block text-xs font-medium ${variacion.dif > 0 ? "text-red-600" : variacion.dif < 0 ? "text-emerald-600" : "text-slate-500"}`}>{variacion.texto}</span>
+          )}
+        </label>
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-0.5 size-4 accent-marca-oscuro" checked={parcial} onChange={(e) => setParcial(e.target.checked)} />
+          <span>
+            Es un pago parcial
+            <span className="block text-xs text-slate-500">Queda en parte y después sumás el resto.</span>
           </span>
         </label>
       </div>

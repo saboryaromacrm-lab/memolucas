@@ -47,6 +47,7 @@ import { EMOJIS_CONFIRMACION, TEXTO_AYUDA, detectarComando, esAfirmativo, esNega
 import { abrirCompartido, extraerUrls, leerEnlace, textoSinUrls, type VistaPreviaWa } from "../servicios/enlaces.js";
 import { analizarEnlace, analizarFoto, interpretar, motivoFallaIA, responderConNotas, type AnalisisFoto, type Interpretacion } from "./ia.js";
 import { actualizarPagoDelMes, buscarPendientes, guardarComprobante, pagosPendientes, registrarPago, type ItemPago } from "../servicios/pagos.js";
+import { textoVariacion } from "../servicios/pagos-reglas.js";
 import { buscarForma, formasActivas } from "../servicios/pagos-formas.js";
 import { cuandoVence, diaDe } from "../servicios/vencimientos.js";
 import { ARCHIVO_MAX_BYTES } from "../servicios/documentos.js";
@@ -143,7 +144,7 @@ type DatosBorrador = {
    * Un pago para marcar (de la foto de un comprobante o de «pagué la luz»): de cuál es (null: se preguntó cuál), cuánto
    * y cuándo. eligiendoForma: se preguntó con qué se pagó.
    */
-  pago?: { registroId: number | null; monto: number; fecha: string | null; eligiendoForma?: boolean };
+  pago?: { registroId: number | null; monto: number; fecha: string | null; parcial?: boolean; eligiendoForma?: boolean };
 };
 
 /** "¿Es el ABL de Casa?" después de la foto de un comprobante. */
@@ -619,7 +620,7 @@ export class Procesador {
     if (!formaId) return this.preguntarForma(d, p);
     let hecho: ItemPago;
     try {
-      hecho = await registrarPago(registroId, { formaId, ...(d.pago!.monto > 0 ? { monto: d.pago!.monto } : {}), ...(d.pago!.fecha ? { fecha: d.pago!.fecha } : {}) });
+      hecho = await registrarPago(registroId, { formaId, parcial: d.pago!.parcial, ...(d.pago!.monto > 0 ? { monto: d.pago!.monto } : {}), ...(d.pago!.fecha ? { fecha: d.pago!.fecha } : {}) });
     } catch (err) {
       if (err instanceof ErrorUsuario) return this.decir(`🤔 ${err.message}`);
       throw err;
@@ -631,12 +632,7 @@ export class Procesador {
     }
     await cerrarBorrador(borradorId);
     const faltan = (await pagosPendientes()).filter((i) => i.mesPago === hecho.mesPago);
-    const parte =
-      hecho.estado === "parcial"
-        ? ` (en parte: faltan ${plata(hecho.falta, hecho.moneda)})`
-        : !p.resumen && p.monto > 0 && hecho.monto > p.monto + 0.5
-          ? ` (antes era ${plata(p.monto, p.moneda)}: aumentó ${plata(hecho.monto - p.monto, p.moneda)})`
-          : "";
+    const parte = hecho.estado === "parcial" ? ` (en parte: faltan ${plata(hecho.falta, hecho.moneda)})` : "";
     const resto = faltan.length
       ? `Te falta: ${faltan
           .slice(0, 5)
@@ -644,7 +640,8 @@ export class Procesador {
           .join(", ")}${faltan.length > 5 ? "…" : ""}.`
       : "Ya pagaste todo lo del mes 🙌";
     const con = [hecho.forma && `con ${hecho.forma}`, adj && "comprobante guardado"].filter(Boolean).join(", ");
-    return this.decir(`✅ Anotado: *${hecho.nombre} · ${hecho.lugar}* ${plata(hecho.pagado, hecho.moneda)}${parte}${con ? ` (${con})` : ""}.\n${resto}`, { intencion: "pago_registrado" });
+    const variacion = hecho.estado === "pagado" && textoVariacion(hecho.resumen?.total ?? hecho.monto, hecho.anterior, hecho.periodo, hecho.moneda);
+    return this.decir(`✅ Anotado: *${hecho.nombre} · ${hecho.lugar}* ${plata(hecho.pagado, hecho.moneda)}${parte}${con ? ` (${con})` : ""}.\n${variacion ? `${variacion}\n` : ""}${resto}`, { intencion: "pago_registrado" });
   }
 
   /** «¿Con qué pagaste…?»: una encuesta con las formas de pago (o la lista, si no hay encuestas o son muchas). */

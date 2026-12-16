@@ -1,5 +1,6 @@
 import { DateTime } from "luxon";
 import type { EstadoPago, FrecuenciaPago, RepartoPago } from "../db/schema.js";
+import { plata } from "../lib/textos.js";
 
 // Reglas de Pagos sin base de datos (se prueban solas): en qué meses toca cada pago, cuánto se espera, el estado, las
 // alertas del mes y el CSV para el contador.
@@ -37,11 +38,10 @@ export function venceEn(dia: number, periodo: string): string {
   return inicio.set({ day: Math.min(Math.max(1, dia), inicio.daysInMonth!) }).toISODate()!;
 }
 
-/** Lo que se espera pagar: el fijo; el variable, el promedio de los últimos 3 meses pagados (o el estimado). */
+/** Lo que se espera pagar: el fijo; el variable, lo último que se pagó (los montos tienden a subir; si todavía no se pagó ninguno, el estimado). */
 export function esperadoDe(f: { monto: number; variable: boolean }, anteriores: number[]): number {
-  const ultimos = anteriores.filter((m) => m > 0).slice(-3);
-  if (!f.variable || !ultimos.length) return f.monto;
-  return Math.round(ultimos.reduce((s, m) => s + m, 0) / ultimos.length);
+  const ultimo = anteriores.filter((m) => m > 0).at(-1);
+  return f.variable && ultimo ? ultimo : f.monto;
 }
 
 /**
@@ -74,11 +74,38 @@ export function errorDeReparto(reparto: RepartoPago): string | null {
 
 export const totalPagado = (pagos: ParteDePago[]) => pagos.reduce((s, p) => s + p.monto, 0);
 
-/** Pagado si cubre lo esperado (o si no había monto y se pagó algo), en parte si no llega. */
-export function estadoDe(esperado: number, pagos: ParteDePago[]): Exclude<EstadoPago, "omitido"> {
-  const pagado = totalPagado(pagos);
+/**
+ * Cada pago es el completo: queda pagado aunque no llegue a lo cargado. Solo si se dijo que es en parte queda en parte
+ * hasta cubrir lo cargado.
+ */
+export function estadoDe(cargado: number, pagos: ParteDePago[], parcial = false): Exclude<EstadoPago, "omitido"> {
   if (!pagos.length) return "pendiente";
-  return pagado + 0.5 >= esperado ? "pagado" : "parcial";
+  return !parcial || totalPagado(pagos) + 0.5 >= cargado ? "pagado" : "parcial";
+}
+
+/** Lo que vale el mes: pagado completo, lo pagado (la boleta real, más o menos que lo cargado); si no, lo cargado (o lo pagado, si ya lo pasó). */
+export function montoDelMes(cargado: number, pagos: ParteDePago[], parcial = false): number {
+  const pagado = Math.round(totalPagado(pagos) * 100) / 100;
+  return pagos.length && !parcial ? pagado : Math.max(cargado, pagado);
+}
+
+/** Cuánto cambió respecto de antes, en proporción (0,034 = +3,4 %); null si antes no había monto. */
+export const variacion = (actual: number, antes: number | null | undefined) => (antes ? (actual - antes) / antes : null);
+const unDecimal = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
+/** «+3,4 %», «−2 %». */
+export const porcentaje = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${unDecimal.format(Math.abs(v * 100))} %`;
+
+/**
+ * Lo pagado contra la última vez de lo mismo: «En octubre fue $ 35.412: subió $ 1.200 (+3,4 %).» null si no hay con qué
+ * comparar. periodo: el mes de lo pagado (si antes es de otro año, lo dice).
+ */
+export function textoVariacion(actual: number, antes: { periodo: string; monto: number } | null, periodo: string, moneda: Moneda): string | null {
+  const v = antes ? variacion(actual, antes.monto) : null;
+  if (!antes || v === null) return null;
+  const mes = DateTime.fromISO(`${antes.periodo}-01`).setLocale("es").toFormat(antes.periodo.slice(0, 4) === periodo.slice(0, 4) ? "LLLL" : "LLLL yyyy");
+  const dif = actual - antes.monto;
+  if (Math.abs(dif) < 0.5) return `Igual que en ${mes} (${plata(antes.monto, moneda)}).`;
+  return `En ${mes} fue ${plata(antes.monto, moneda)}: ${dif > 0 ? "subió" : "bajó"} ${plata(Math.abs(dif), moneda)} (${porcentaje(v)}).`;
 }
 
 // ───────────── Alertas del mes (sin IA: salen de los números) ─────────────

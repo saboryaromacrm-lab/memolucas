@@ -8,7 +8,7 @@ import type { FijoPropuesto } from "../servicios/pagos-cargas.js";
 import { bloquesParaIa, type AdjuntoChat } from "../servicios/pagos-chat-adjuntos.js";
 import { buscarPersona, listarCuentas } from "../servicios/pagos-cuentas.js";
 import { elegirForma, formasActivas } from "../servicios/pagos-formas.js";
-import { nombreMes, periodoDe, type Moneda } from "../servicios/pagos-reglas.js";
+import { nombreMes, periodoDe, textoVariacion, type Moneda } from "../servicios/pagos-reglas.js";
 import { buscarPagos, historialPagos, listarFijos, listarLugares, pagosPorId, verMes, type ItemPago, type PorMes } from "../servicios/pagos.js";
 import { ErrorUsuario } from "../servicios/recordatorios.js";
 import { correrAgente, resumirPago, seguro } from "./agente.js";
@@ -20,7 +20,7 @@ import { Concepto, nuevoDesde } from "./ia-pagos.js";
 
 /** Un cambio propuesto por el chat, para confirmar con un botón. texto: qué hace, para mostrarlo. */
 export type PropuestaChat = { texto: string } & (
-  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; comprobante?: AdjuntoDe }
+  | { tipo: "pagar"; pagoId: number; monto: number | null; fecha: string; formaId: number | null; parcial: boolean; comprobante?: AdjuntoDe }
   | { tipo: "monto"; pagoId: number; monto: number | null; vence: string | null; nota: string | null }
   | { tipo: "omitir"; pagoId: number }
   | { tipo: "concepto"; fijo: FijoPropuesto; desde: string }
@@ -132,7 +132,7 @@ function herramientas(vista: Vista, m: Muestra, adjuntado?: Adjuntado) {
     }),
     betaZodTool({
       name: "proponer_pagado",
-      description: `Propone marcar un pago como pagado (sin monto: lo que falta; sin fecha: hoy). forma: con qué pagó, como lo dijo.${
+      description: `Propone marcar un pago como pagado (sin monto: lo que falta; sin fecha: hoy). Lo que pagó es el pago completo, aunque no sea lo cargado. parcial: solo si dijo que es una parte (parcial, a cuenta, en parte). forma: con qué pagó, como lo dijo.${
         adjuntado ? " comprobante: el número del archivo adjuntado (1, 2…) si es el comprobante de este pago; queda guardado en el pago." : ""
       }`,
       inputSchema: z.object({
@@ -140,9 +140,10 @@ function herramientas(vista: Vista, m: Muestra, adjuntado?: Adjuntado) {
         monto: z.number().positive().optional(),
         fecha: Dia.optional(),
         forma: z.string().optional(),
+        parcial: z.boolean().optional(),
         comprobante: z.number().int().min(1).optional(),
       }),
-      run: ({ pago_id, monto, fecha, forma, comprobante }) =>
+      run: ({ pago_id, monto, fecha, forma, parcial = false, comprobante }) =>
         seguro(async () => {
           const i = await unPago(pago_id);
           if (i.estado === "pagado") return `Error: ${titulo(i)} ya está pagado.`;
@@ -154,13 +155,11 @@ function herramientas(vista: Vista, m: Muestra, adjuntado?: Adjuntado) {
           const nombreForma = formas.find((f) => f.id === formaId)?.nombre;
           const falta = i.resumen ? Math.max(0, i.resumen.total - i.resumen.pagado) : i.falta;
           const cuanto = monto ?? falta;
-          // Más que lo cargado: el monto del mes pasa a ser lo pagado (no en el resumen de una tarjeta). Menos: queda en parte.
-          const sube = !i.resumen && i.monto > 0 && cuanto > falta + 0.5;
-          const cambio = sube
-            ? ` Antes era ${plata(i.monto, i.moneda)}: aumentó ${plata(cuanto - falta, i.moneda)}.`
-            : cuanto + 0.5 < falta
-              ? ` Queda en parte: faltan ${plata(falta - cuanto, i.moneda)}.`
-              : "";
+          // Completo: el monto del mes pasa a ser lo pagado, y se compara con la última vez (el resumen de una tarjeta no cambia).
+          const cambio =
+            cuanto + 0.5 >= falta || !parcial
+              ? (textoVariacion(i.resumen ? i.resumen.total : i.pagado + cuanto, i.anterior, i.periodo, i.moneda) ?? "")
+              : `Queda en parte: faltan ${plata(falta - cuanto, i.moneda)}.`;
           const adjunto = comprobante && adjuntado && comprobante <= adjuntado.nombres.length ? { mensajeId: adjuntado.mensajeId, indice: comprobante - 1 } : undefined;
           if (comprobante && !adjunto) return "Error: no adjuntó ese archivo en este mensaje.";
           return proponer({
@@ -169,8 +168,9 @@ function herramientas(vista: Vista, m: Muestra, adjuntado?: Adjuntado) {
             monto: monto ?? null,
             fecha: dia,
             formaId,
+            parcial,
             ...(adjunto ? { comprobante: adjunto } : {}),
-            texto: `Marcar pagado ${titulo(i)}: ${plata(cuanto, i.moneda)}${nombreForma ? ` con ${nombreForma}` : ""}, el ${fechaCorta(dia)}${adjunto ? " (con el comprobante)" : ""}.${cambio}`,
+            texto: `Marcar ${parcial ? "un pago en parte de" : "pagado"} ${titulo(i)}: ${plata(cuanto, i.moneda)}${nombreForma ? ` con ${nombreForma}` : ""}, el ${fechaCorta(dia)}${adjunto ? " (con el comprobante)" : ""}.${cambio && ` ${cambio}`}`,
           });
         }),
     }),
@@ -281,8 +281,8 @@ Sus lugares: ${lugares.map((l) => `${l.nombre} (${l.tipo})`).join(", ") || "ning
 - Buscá siempre con las herramientas; no inventes pagos, montos ni fechas. Si algo no está, decilo.
 - Cada vez que hablés de pagos puntuales, mostralos con mostrar_pagos: le aparecen como tarjetas con botones (Pagado, Editar, Ver en la lista).
 - Vos no cambiás nada. Para marcar pagado, cambiar el monto del mes, «no se paga», crear un concepto o un pago suelto, o «le pagué» a una persona, usá la herramienta proponer_* que corresponda: le aparece un botón para confirmar. Nunca digas que ya está hecho; decí que lo confirme.
-- Lo que proponés ya se ve con su botón y su detalle: no lo muestres también con mostrar_pagos ni repitas monto, forma o fecha. Contestá en una o dos líneas: qué pago es y, si el monto no es el cargado, cuánto era antes y cuánto aumentó o bajó. Por ejemplo: «Es el *F-931* de noviembre. Antes era $ 2.896.003 y aumentó $ 173.712,69. Confirmalo abajo.»
-- Si pagó más que lo cargado, al confirmar el monto del mes pasa a ser lo pagado. Si pagó menos, queda pagado en parte.
+- Lo que proponés ya se ve con su botón y su detalle: no lo muestres también con mostrar_pagos ni repitas monto, forma o fecha. Contestá en una o dos líneas: qué pago es y cuánto varió contra la última vez (la propuesta lo dice). Por ejemplo: «Es el *F-931* de noviembre: subió $ 173.712,69 (+6 %) contra octubre. Confirmalo abajo.»
+- Cada pago que te pasa es el completo: al confirmar, lo pagado pasa a ser el monto del mes, sea más o menos que lo cargado. Solo si dice que es una parte (parcial, a cuenta, en parte) pasá parcial y queda en parte.
 - Si lo que busca no está en ese mes, mirá otros meses (lo de mes vencido se paga el mes siguiente) y sus conceptos. Si no existe, decíselo y proponé crearlo: un concepto si lo paga siempre, un pago suelto si es de una vez; si no sabés cuál, preguntá.
 - Puede pegar o adjuntar fotos y PDF (comprobantes, boletas, resúmenes): los ves con su mensaje. Leelos y buscá con qué pago tienen que ver. Si es el comprobante de un pago, proponé marcarlo pagado con el monto, la fecha y la forma que dice, y pasá comprobante. Si trae varios pagos para cargar (un resumen de tarjeta, una boleta con varios conceptos), proponé abrir la revisión de la IA con proponer_revision. Lo adjuntado en mensajes anteriores ya no lo ves: si lo necesitás, pedile que lo mande de nuevo.
 - Plata como en Argentina: $ 1.234,56 (US$ si es en dólares). Al principio de cada mensaje va la fecha y hora actual.
