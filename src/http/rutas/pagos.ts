@@ -10,12 +10,14 @@ import {
   borrarFijo,
   borrarLugar,
   borrarPago,
+  buscarEnPagos,
   COMPROBANTE_MAX_BYTES,
   corregirPago,
   crearFijo,
   crearLugar,
   crearSuelto,
   desmarcarPago,
+  exportarBusqueda,
   exportarCsv,
   guardarComprobante,
   leerComprobante,
@@ -127,6 +129,26 @@ export const rutasPagos: FastifyPluginAsync = async (app) => {
       .type("text/csv; charset=utf-8")
       .send(await exportarCsv(desde, hasta, porDe(req.query)));
   });
+
+  // ── Buscar en todos los meses ──
+  const busquedaDe = (query: unknown) => {
+    const b = z
+      .object({
+        q: z.string().trim().min(2, "Escribí al menos 2 letras.").max(200),
+        estado: z.enum(["pagado", "porPagar"]).optional(),
+        lugar: z.union([z.literal("general"), z.coerce.number().int().positive()]).optional(),
+        anio: z.string().regex(/^\d{4}$/).optional(),
+      })
+      .parse(query);
+    return [b.q, { estado: b.estado, lugar: b.lugar, anio: b.anio }] as const;
+  };
+  app.get("/pagos/buscar", async (req) => buscarEnPagos(...busquedaDe(req.query)));
+  app.get("/pagos/buscar/exportar", async (req, reply) =>
+    reply
+      .header("Content-Disposition", 'attachment; filename="pagos-busqueda.csv"')
+      .type("text/csv; charset=utf-8")
+      .send(await exportarBusqueda(...busquedaDe(req.query))),
+  );
 
   // ── Configuración: lugares, fijos y ajustes ──
   app.get("/pagos/config", async () => {

@@ -28,6 +28,7 @@ import { formaActiva, formaDeTarjeta, nombreDeTarjeta } from "./pagos-formas.js"
 import {
   aCsv,
   alertasDelMes,
+  coincide,
   errorDeReparto,
   esperadoDe,
   estadoDe,
@@ -35,7 +36,9 @@ import {
   nombreMes,
   periodoDe,
   repartir,
+  resumenDeConcepto,
   sumarMeses,
+  terminosDe,
   tocaEnMes,
   totalPagado,
   venceEn,
@@ -928,14 +931,11 @@ export async function resumenPagos(periodo: string, por: PorMes = "corresponde")
   };
 }
 
-export async function exportarCsv(desde: string, hasta: string, por: PorMes = "corresponde") {
-  const [filas, cat] = await Promise.all([filasDe(desde, hasta, por), catalogos()]);
-  const hoy = hoyIso();
-  // Un renglón por lugar: el repartido sale en cada local con su parte, así cada uno cierra sus números.
-  return aCsv(
-    filas.flatMap((r) => {
-      const i = aItem(r, cat, hoy);
-      return i.partes.map(
+/** El CSV para el contador: un renglón por lugar (el repartido sale en cada local con su parte, así cada uno cierra sus números). */
+const csvDe = (items: ItemPago[]) =>
+  aCsv(
+    items.flatMap((i) =>
+      i.partes.map(
         (p): FilaCsv => ({
           ...i,
           forma: i.pagado > 0 ? (i.forma ?? "") : "",
@@ -945,9 +945,74 @@ export async function exportarCsv(desde: string, hasta: string, por: PorMes = "c
           pagado: p.pagado,
           reparto: i.partes.length > 1 ? `${Math.round(p.porcentaje * 100) / 100} % de ${plata(i.monto, i.moneda)} repartido` : "",
         }),
-      );
-    }),
+      ),
+    ),
   );
+
+export async function exportarCsv(desde: string, hasta: string, por: PorMes = "corresponde") {
+  const [filas, cat] = await Promise.all([filasDe(desde, hasta, por), catalogos()]);
+  const hoy = hoyIso();
+  return csvDe(filas.map((r) => aItem(r, cat, hoy)));
+}
+
+// ───────────── Buscar en Pagos (todos los meses) ─────────────
+
+export type FiltrosBusqueda = { estado?: "pagado" | "porPagar"; lugar?: number | "general"; anio?: string };
+
+/**
+ * Todos los meses de lo que coincide con lo buscado (en el nombre, el lugar, la categoría, la cuenta, las
+ * observaciones, la forma de pago o el monto), agrupados por concepto (o suscripción, tarjeta o pago suelto con el
+ * mismo nombre y lugar). Cada concepto con sus meses del más nuevo al más viejo y sus números; primero los que lo
+ * tienen en el nombre o el lugar, después por lo más reciente. Con los años que hay (para el filtro).
+ */
+async function conceptosDe(texto: string, f: FiltrosBusqueda) {
+  const terminos = terminosDe(texto);
+  if (!terminos.length) return { conceptos: [], anios: [] };
+  const [filas, cat] = await Promise.all([
+    db.select().from(pagoMes).orderBy(desc(pagoMes.mesPago), desc(pagoMes.periodo), sql`${pagoMes.vence} desc nulls last`, desc(pagoMes.id)),
+    catalogos(),
+  ]);
+  const hoy = hoyIso();
+  const hallados = filas.flatMap((r) => {
+    const i = aItem(r, cat, hoy);
+    const donde = normalizar([i.nombre, i.lugar, ...i.partes.map((p) => p.lugar), i.categoria, i.cuenta, i.nota, i.notaConcepto, i.pagado > 0 ? (i.forma ?? "") : "", i.extraido?.tarjeta ?? ""].join(" "));
+    const montos = [i.monto, i.pagado, ...i.pagos.map((p) => p.monto)];
+    return terminos.every((t) => coincide(t, donde, montos)) ? [{ clave: claveDeLoMismo(r) ?? `n:${normalizar(i.nombre)}|${i.lugar}`, i }] : [];
+  });
+  const anios = [...new Set(hallados.map(({ i }) => i.periodo.slice(0, 4)))].sort().reverse();
+  const grupos = new Map<string, ItemPago[]>();
+  for (const { clave, i } of hallados) {
+    const pasa =
+      (!f.anio || i.periodo.startsWith(f.anio)) &&
+      (!f.estado || (f.estado === "pagado" ? i.estado === "pagado" : i.estado === "pendiente" || i.estado === "parcial")) &&
+      (f.lugar === undefined || i.partes.some((p) => (p.lugarId ?? "general") === f.lugar));
+    if (pasa) grupos.get(clave)?.push(i) ?? grupos.set(clave, [i]);
+  }
+  const enElNombre = (i: ItemPago) => terminos.every((t) => normalizar(`${i.nombre} ${i.lugar}`).includes(t.palabra));
+  const conceptos = [...grupos].map(([clave, meses]) => ({
+    clave,
+    nombre: meses[0].nombre,
+    lugar: meses[0].lugar,
+    categoria: meses[0].categoria,
+    moneda: meses[0].moneda,
+    ...resumenDeConcepto(meses),
+    meses,
+  }));
+  // sort es estable: dentro de cada parte queda el orden de los meses (lo más reciente primero).
+  return { conceptos: conceptos.sort((a, b) => Number(enElNombre(b.meses[0])) - Number(enElNombre(a.meses[0]))), anios };
+}
+
+/** Hasta tantos conceptos por búsqueda (con «mas»: cuántos quedaron afuera; afinala para verlos). */
+const CONCEPTOS_MAX = 30;
+
+export async function buscarEnPagos(texto: string, f: FiltrosBusqueda = {}) {
+  const { conceptos, anios } = await conceptosDe(texto, f);
+  return { conceptos: conceptos.slice(0, CONCEPTOS_MAX), mas: Math.max(0, conceptos.length - CONCEPTOS_MAX), anios };
+}
+
+/** Lo encontrado, todo (sin el tope), como el CSV para el contador. */
+export async function exportarBusqueda(texto: string, f: FiltrosBusqueda = {}) {
+  return csvDe((await conceptosDe(texto, f)).conceptos.flatMap((c) => c.meses));
 }
 
 // ───────────── Para el asistente, las fotos y los mensajes ─────────────

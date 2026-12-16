@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import type { EstadoPago, FrecuenciaPago, RepartoPago } from "../db/schema.js";
-import { plata } from "../lib/textos.js";
+import { normalizar, plata } from "../lib/textos.js";
 
 // Reglas de Pagos sin base de datos (se prueban solas): en qué meses toca cada pago, cuánto se espera, el estado, las
 // alertas del mes y el CSV para el contador.
@@ -106,6 +106,44 @@ export function textoVariacion(actual: number, antes: { periodo: string; monto: 
   const dif = actual - antes.monto;
   if (Math.abs(dif) < 0.5) return `Igual que en ${mes} (${plata(antes.monto, moneda)}).`;
   return `En ${mes} fue ${plata(antes.monto, moneda)}: ${dif > 0 ? "subió" : "bajó"} ${plata(Math.abs(dif), moneda)} (${porcentaje(v)}).`;
+}
+
+// ───────────── Buscar en Pagos ─────────────
+
+const VACIAS = new Set(["de", "del", "la", "el", "los", "las", "en", "y"]);
+/**
+ * Lo que se busca, palabra por palabra (sin tildes ni mayúsculas, en cualquier orden; las letras sueltas no cuentan).
+ * Un número («493.430», «$1200») trae sus cifras, para buscarlo también en los montos.
+ */
+export type Termino = { palabra: string; cifras: string };
+export function terminosDe(texto: string): Termino[] {
+  return texto.split(/\s+/).flatMap((t) => {
+    const palabra = normalizar(t).replace(/\s+/g, "");
+    if ((palabra.length < 2 && !/\d/.test(palabra)) || VACIAS.has(palabra)) return [];
+    return [{ palabra, cifras: /^\$?[\d.,]+$/.test(t) ? t.replace(/\D/g, "") : "" }];
+  });
+}
+/** ¿Está en el texto (ya normalizado) o, si es un número, es el comienzo de alguno de los montos (en pesos o en centavos)? */
+export const coincide = (t: Termino, donde: string, montos: number[]) =>
+  donde.includes(t.palabra) || (t.cifras.length >= 2 && montos.some((m) => m > 0 && (String(Math.round(m)).startsWith(t.cifras) || String(Math.round(m * 100)).startsWith(t.cifras))));
+
+/**
+ * Los números de un concepto con lo que se encontró (sus meses, de cualquier orden): cuánto se pagó en total, el
+ * promedio de los meses pagados, el último pago, cuánto varió en el año (el último contra el primero pagado en los 12
+ * meses anteriores) y la serie de lo pagado mes a mes (para el gráfico).
+ */
+export function resumenDeConcepto(meses: { periodo: string; estado: EstadoPago; monto: number; pagado: number }[]) {
+  const pagados = meses.filter((m) => m.estado === "pagado").sort((a, b) => a.periodo.localeCompare(b.periodo));
+  const serie = pagados.map((m) => ({ periodo: m.periodo, monto: m.monto }));
+  const ultimo = serie.at(-1) ?? null;
+  const base = ultimo && serie.find((m) => m.periodo >= sumarMeses(ultimo.periodo, -12) && m.periodo < ultimo.periodo);
+  return {
+    totalPagado: Math.round(meses.reduce((s, m) => s + m.pagado, 0) * 100) / 100,
+    promedio: serie.length ? Math.round((serie.reduce((s, m) => s + m.monto, 0) / serie.length) * 100) / 100 : null,
+    ultimo,
+    enElAnio: ultimo && base ? { desde: base.periodo, variacion: variacion(ultimo.monto, base.monto) } : null,
+    serie,
+  };
 }
 
 // ───────────── Alertas del mes (sin IA: salen de los números) ─────────────
