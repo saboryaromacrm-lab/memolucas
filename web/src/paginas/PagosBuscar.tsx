@@ -101,7 +101,7 @@ function Elegir({ etiqueta, valor, onCambio, opciones }: { etiqueta: string; val
 function Concepto({ c, onVer, acciones }: { c: ConceptoBuscado; onVer: (i: ItemPago) => void; acciones: (i: ItemPago) => Parameters<typeof MenuAcciones>[0]["acciones"] }) {
   const v = c.enElAnio?.variacion;
   return (
-    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+    <section className="@container overflow-hidden rounded-xl border border-slate-200 bg-white">
       <header className="flex items-start gap-3 px-4 pt-3">
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold text-slate-900">
@@ -111,7 +111,7 @@ function Concepto({ c, onVer, acciones }: { c: ConceptoBuscado; onVer: (i: ItemP
         </div>
         <Linea serie={c.serie} moneda={c.moneda} />
       </header>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-sm sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-sm @xl:grid-cols-4">
         <Dato titulo="Total pagado" valor={plata(c.totalPagado, c.moneda)} />
         <Dato titulo="Promedio" valor={c.promedio === null ? "—" : plata(c.promedio, c.moneda)} />
         <Dato titulo="Último" valor={c.ultimo ? plata(c.ultimo.monto, c.moneda) : "—"} detalle={c.ultimo ? nombreMes(c.ultimo.periodo).toLowerCase() : undefined} />
@@ -158,7 +158,7 @@ function Mes({ i, onVer, acciones }: { i: ItemPago; onVer: () => void; acciones:
       onClick={onVer}
       onKeyDown={(e) => e.key === "Enter" && onVer()}
       title="Ver en el mes"
-      className="grid cursor-pointer grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-slate-50 sm:grid-cols-[11rem_1fr_9rem_auto]"
+      className="grid cursor-pointer grid-cols-[1fr_auto_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 hover:bg-slate-50 @xl:grid-cols-[11rem_1fr_9rem_auto]"
     >
       <div className="min-w-0">
         <div className="font-medium text-slate-800">{nombreMes(i.periodo)}</div>
@@ -166,7 +166,7 @@ function Mes({ i, onVer, acciones }: { i: ItemPago; onVer: () => void; acciones:
           {[i.periodo !== i.mesPago && `se paga en ${soloMes(i.mesPago)}`, i.vence ? `vence ${diaMes(i.vence)}` : "sin vto."].filter(Boolean).join(" · ")}
         </div>
       </div>
-      <div className="col-span-3 row-start-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-slate-500 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+      <div className="col-span-3 row-start-2 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-slate-500 @xl:col-span-1 @xl:col-start-2 @xl:row-start-1">
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${color}`}>{estado}</span>
         {i.pagadoEn && <span>el {diaMes(i.pagadoEn)}</span>}
         {i.pagado > 0 && i.forma && <span className="text-slate-400">· {i.forma}</span>}
