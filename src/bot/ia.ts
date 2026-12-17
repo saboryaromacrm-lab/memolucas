@@ -190,6 +190,8 @@ export const EsquemaInterpretacion = z.object({
     "posponer",
     "cancelar_aviso",
     "editar",
+    "sumar",
+    "quitar",
     "borrar",
     "pausar",
     "reanudar",
@@ -212,6 +214,8 @@ export const EsquemaInterpretacion = z.object({
   referencia: z.string().describe(VACIO),
   listar_desde: z.string().describe(`ISO 8601. ${VACIO}`),
   listar_hasta: z.string().describe(`ISO 8601. ${VACIO}`),
+  item: z.string().describe(`Para sumar y quitar: lo que se suma o se saca, corto y con mayúscula inicial ("Enviar presente a Noe"). ${VACIO}`),
+  siempre: z.boolean().describe("Para sumar a un recordatorio que se repite: true solo si dice que va siempre o todas las veces"),
   posponer_minutos: z.number().describe("0 si no corresponde"),
   posponer_hasta: z.string().describe(`ISO 8601. ${VACIO}`),
   hay_nota: z.boolean().describe("true para nota_guardar y nota_editar"),
@@ -240,6 +244,7 @@ export type Interpretacion = Omit<
   | "hay_cambios"
   | "cambios"
   | "referencia"
+  | "item"
   | "listar_desde"
   | "listar_hasta"
   | "posponer_minutos"
@@ -253,6 +258,7 @@ export type Interpretacion = Omit<
   recordatorios: CamposRecordatorio[];
   cambios: (CamposRecordatorio & { quitar_recurrencia: boolean }) | null;
   referencia: string | null;
+  item: string | null;
   listar_desde: string | null;
   listar_hasta: string | null;
   posponer_minutos: number | null;
@@ -281,6 +287,7 @@ export function normalizarInterpretacion(a: InterpretacionApi): Interpretacion {
     recordatorios: a.recordatorios.map(campos),
     cambios: hay_cambios || a.intencion === "editar" ? { ...campos(a.cambios), quitar_recurrencia: a.cambios.quitar_recurrencia } : null,
     referencia: nulo(a.referencia),
+    item: nulo(a.item),
     listar_desde: nulo(a.listar_desde),
     listar_hasta: nulo(a.listar_hasta),
     posponer_minutos: a.posponer_minutos > 0 ? a.posponer_minutos : null,
@@ -331,6 +338,8 @@ Reglas:
 - confirmar: "listo", "hecho", "ya está", "ya lo hice", "ok" sobre un aviso enviado.
 - cancelar_aviso: respuestas a un aviso que dicen que NO se hace o se suspende: "no voy", "se suspendió", "se canceló", "al final no", "no lo necesito". Usá el ID del aviso.
 - Si responde a un aviso con un cambio de fecha ("lo pasaron al lunes", "es a las 11"), es editar ese recordatorio.
+- sumar: citando un recordatorio (su confirmación o su aviso), pide otra cosa para hacer SIN día ni hora ("enviar presente a Noe", "también comprar pan"): se suma a ese recordatorio y le avisa todo junto. item es lo que se suma, recordatorio_ids el citado. Si trae otro día u hora ("enviar presente a Noe a las 20"), NO es sumar: es crear_recordatorio aparte. Si dice "mejor…", "cambialo por…" o "en vez de…", es editar el título. Si no queda claro si cambiar el título o sumar, devolvé "desconocido" y en "respuesta" preguntá: "¿Lo sumo a *Título* o cambio el título por *Lo nuevo*?".
+- quitar: pide sacar algo que se sumó a un recordatorio ("sacá lo de Noe", "lo del pan ya no") → item con lo que hay que sacar y recordatorio_ids.
 - posponer: "posponé 15 min" → posponer_minutos 15; "mañana" o "a las 18" → posponer_hasta en ISO.
 - Si después de agendarle algo el bot le preguntó si quiere un aviso antes y responde ("sí, 1 hora antes", "el día anterior"), es editar ese recordatorio con cambios.avisos_previos_min.
 - listar: "¿qué tengo hoy/el jueves/esta semana?" → listar_desde y listar_hasta en ISO (inicio y fin del período).

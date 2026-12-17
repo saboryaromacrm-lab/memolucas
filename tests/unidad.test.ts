@@ -6,6 +6,7 @@ import { describirRrule, instanciasEntre, normalizarRrule, siguienteInstancia } 
 import { describirMinutos } from "../src/lib/textos.js";
 import { mismoNumero, mostrarNumero, normalizarNumero } from "../src/whatsapp/numeros.js";
 import { renderizar } from "../src/servicios/configuracion.js";
+import { quitarDe, sumadosDe, sumarA } from "../src/servicios/sumados.js";
 
 const Z = "America/Argentina/Buenos_Aires";
 const local = (iso: string) => DateTime.fromISO(iso, { zone: Z }).toJSDate();
@@ -132,5 +133,18 @@ describe("votos de encuestas", async () => {
     expect(opcionElegida(["✅ Hecho", "⏰ En 15 min", "⏰ En 1 h"], votadas!)).toBe(2);
     expect(whatsapp.descifrarVoto(msg as never, Buffer.alloc(32, 9).toString("base64"))).toBeNull();
     (whatsapp as unknown as { sock: unknown }).sock = null;
+  });
+});
+
+describe("lo sumado a un recordatorio", () => {
+  it("se suma al final con ➕ (sin repetir) y se saca por sus palabras", () => {
+    const d = sumarA(sumarA("🔗 https://x.com", "enviar presente a Noe"), "Comprar sobres");
+    expect(d).toBe("🔗 https://x.com\n➕ Enviar presente a Noe\n➕ Comprar sobres");
+    expect(sumarA(d, "ENVIAR presente a noe")).toBe(d);
+    expect(sumadosDe(d)).toEqual(["Enviar presente a Noe", "Comprar sobres"]);
+    expect(quitarDe(d, "lo de Noe")).toEqual({ descripcion: "🔗 https://x.com\n➕ Comprar sobres", quitado: "Enviar presente a Noe" });
+    expect(quitarDe(d, "el pan")).toBeNull();
+    expect(quitarDe(d, "https")).toBeNull(); // Solo lo sumado, no el resto de la descripción.
+    expect(quitarDe(sumarA(null, "Pan"), "pan")).toEqual({ descripcion: "", quitado: "Pan" });
   });
 });

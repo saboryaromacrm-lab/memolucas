@@ -58,6 +58,7 @@ import { actualizarNota, borrarNota, crearNota, obtenerNota, relacionadas, todas
 import { obtenerAdjunto } from "../servicios/adjuntos.js";
 import { esSoloEmoji, preguntarAlAgente, textoTope } from "./agente.js";
 import { resumirVideo } from "./resumir-video.js";
+import { conMayuscula, quitarDe, sumadosDe, sumarA, vaCon } from "../servicios/sumados.js";
 import { ErrorVideo, esLinkDeVideo, leerVideo, MAX_SEGUNDOS_VIDEO, textoErrorVideo, type FuenteVideo } from "../servicios/videos.js";
 import { buscarLinks, crearLink, listarLinks, urlValida, type Link } from "../servicios/links.js";
 import { recordarSuscripcionManana, renovarDesdeAviso } from "../servicios/suscripciones.js";
@@ -987,11 +988,11 @@ export class Procesador {
     const recordatorioId = oc?.recordatorioId ?? citado.recordatorioId;
     const r = recordatorioId ? await obtenerRecordatorio(recordatorioId) : null;
     if (oc && r)
-      return `El usuario está respondiendo al aviso de "${r.titulo}" (ID ${r.id}${r.rrule ? ", se repite" : ""}). Si dice solo un momento ("mañana", "en 2 horas", "a las 18"), es posponer ese aviso. Si dice que no va o que se suspendió, es cancelar_aviso. Si dice que lo cambiaron de día u hora, es editar.`;
+      return `El usuario está respondiendo al aviso de "${r.titulo}" (ID ${r.id}${r.rrule ? ", se repite" : ""}). Si dice solo un momento ("mañana", "en 2 horas", "a las 18"), es posponer ese aviso. Si dice que no va o que se suspendió, es cancelar_aviso. Si dice que lo cambiaron de día u hora, es editar. Si pide otra cosa para hacer, sin momento ("también comprar pan"), es sumar a ese recordatorio.`;
     const quien = citado.direccion === "saliente" ? "un mensaje tuyo" : "un mensaje suyo anterior";
     const cita = `El usuario está respondiendo citando ${quien}: "${citado.texto ?? "(sin texto)"}".`;
     if (r)
-      return `${cita} Es del recordatorio "${r.titulo}" (ID ${r.id}, ${aLocal(r.proximaInstancia ?? r.fechaHora).toFormat("ccc dd/MM HH:mm", { locale: "es" })}). Lo que pida es sobre ese recordatorio: cambiarlo, borrarlo o avisos antes. Si pide que también le recuerdes a otra hora o día ("a las 17 también"), es crear otro recordatorio con el mismo título a esa hora, sin tocar el original.`;
+      return `${cita} Es del recordatorio "${r.titulo}" (ID ${r.id}, ${aLocal(r.proximaInstancia ?? r.fechaHora).toFormat("ccc dd/MM HH:mm", { locale: "es" })}${r.rrule ? ", se repite" : ""}). Lo que pida es sobre ese recordatorio: cambiarlo, borrarlo, avisos antes o sumarle otra cosa para hacer. Si pide otra cosa sin día ni hora ("enviar presente a Noe"), es sumar a este recordatorio. Si pide que también le recuerdes a otra hora o día ("a las 17 también"), es crear otro recordatorio con el mismo título a esa hora, sin tocar el original.${r.descripcion ? ` Lo que tiene sumado y su descripción: "${r.descripcion}".` : ""}`;
     return `${cita} Usalo para entender a qué se refiere. Si cita una lista con varios recordatorios y no queda claro de cuál habla, preguntale cuál.`;
   }
 
@@ -1320,6 +1321,44 @@ export class Procesador {
     return null;
   }
 
+  /**
+   * Suma algo a un recordatorio: sale en su aviso, todo junto. En uno que se repite va solo a la próxima vez, en uno
+   * aparte a esa hora (así no queda pegado para siempre), salvo que diga «siempre».
+   */
+  private async sumar(rec: Recordatorio, item: string, siempre: boolean) {
+    const titulo = conMayuscula(item.trim());
+    if (rec.rrule && !siempre) {
+      const cuando = rec.proximaInstancia ?? rec.fechaHora;
+      if (cuando.getTime() <= Date.now()) return this.decir(`¿Para cuándo te recuerdo *${titulo}*?`, { intencion: "falta_info" });
+      const nuevo = await crearRecordatorio({ chat: chat(), titulo, descripcion: vaCon(rec.titulo), fechaHora: cuando, origen: "whatsapp" });
+      return this.decir(
+        `Listo 👌 Como *${rec.titulo}* se repite, lo puse solo para la próxima vez:\n📌 *${nuevo.titulo}*\n🗓️ ${cuandoBonito(nuevo)}\nSi va todas las veces, respondé a este mensaje *siempre*.`,
+        { recordatorioId: rec.id, intencion: "sumar" },
+      );
+    }
+    // «Siempre» después de haberlo puesto solo para la próxima: el aparte ya no hace falta.
+    if (rec.rrule) {
+      const aparte = (await recordatoriosActivos(chat())).filter((r) => !r.rrule && r.descripcion === vaCon(rec.titulo) && normalizar(r.titulo) === normalizar(titulo));
+      for (const r of aparte) await borrarRecordatorio(r.id);
+    }
+    const nuevo = await actualizarRecordatorio(rec.id, { descripcion: sumarA(rec.descripcion, titulo) });
+    return this.decir(`Listo 👌 Lo sumé:\n📌 *${nuevo.titulo}*\n${sumadosDe(nuevo.descripcion).map((s) => `➕ ${s}`).join("\n")}\n🗓️ ${cuandoBonito(nuevo)}`, {
+      recordatorioId: rec.id,
+      intencion: "sumar",
+    });
+  }
+
+  /** Saca lo sumado que dice («lo de Noe»). */
+  private async quitar(rec: Recordatorio, item: string) {
+    const r = quitarDe(rec.descripcion, item);
+    if (!r) {
+      const hay = sumadosDe(rec.descripcion);
+      return this.decir(`No encontré «${item}» en *${rec.titulo}*. ${hay.length ? `Tiene sumado: ${hay.join(", ")}.` : "No tiene nada sumado."}`, { recordatorioId: rec.id });
+    }
+    await actualizarRecordatorio(rec.id, { descripcion: r.descripcion });
+    return this.decir(`Listo, saqué *${r.quitado}* de *${rec.titulo}*.`, { recordatorioId: rec.id, intencion: "quitar" });
+  }
+
   private async ejecutar(i: Interpretacion, ctx: Ctx) {
     switch (i.intencion) {
       case "crear_recordatorio": {
@@ -1416,6 +1455,15 @@ export class Procesador {
           recordatorioId: rec.id,
           intencion: "editar",
         });
+      }
+      case "sumar":
+      case "quitar": {
+        let ids = i.recordatorio_ids;
+        if (!ids.length && ctx.ocCitada) ids = [(await this.ocurrencia(ctx.ocCitada))?.recordatorioId ?? 0];
+        const rec = await this.elegir(ids, i.intencion === "sumar" ? "sumarle esto" : "sacarle esto", i);
+        if (!rec) return;
+        if (!i.item) return this.decir(i.respuesta ?? (i.intencion === "sumar" ? "¿Qué le sumo?" : "¿Qué le saco?"));
+        return i.intencion === "sumar" ? this.sumar(rec, i.item, i.siempre) : this.quitar(rec, i.item);
       }
       case "borrar": {
         const rec = await this.elegir(i.recordatorio_ids, "borrar", i);

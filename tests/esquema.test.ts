@@ -51,6 +51,8 @@ describe("esquemas para Claude", () => {
       referencia: "",
       listar_desde: "",
       listar_hasta: "",
+      item: "",
+      siempre: false,
       posponer_minutos: 0,
       posponer_hasta: "",
       hay_nota: false,
@@ -72,6 +74,7 @@ describe("esquemas para Claude", () => {
     expect(i.cambios).toBeNull();
     expect(i.nota).toBeNull();
     expect(i.posponer_minutos).toBeNull();
+    expect(i.item).toBeNull();
     expect(i.falta_info).toBeNull();
   });
 });
