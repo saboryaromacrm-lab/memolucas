@@ -48,6 +48,8 @@ const base: Interpretacion = {
   referencia: null,
   listar_desde: null,
   listar_hasta: null,
+  item: null,
+  siempre: false,
   posponer_minutos: null,
   posponer_hasta: null,
   nota: null,
@@ -238,6 +240,58 @@ describe("bot", () => {
     expect([editado.id, editado.rrule, editado.fechaHora.toISOString()]).toEqual([rec.id, null, local("2026-10-26T09:00").toISOString()]);
     // La IA supo que respondía a ese mensaje y de qué recordatorio.
     expect((interpretar.mock.calls[1][2] as { respondiendoA: string }).respondiendoA).toContain(`Es del recordatorio "Escribirle a Testa para que retire café" (ID ${rec.id}`);
+  });
+
+  it("respondiendo a un recordatorio con otra cosa, se suma a ese y sale en el mismo aviso; «sacá lo de…» lo saca", async () => {
+    const wa = enviadorFalso();
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "crear_recordatorio", recordatorios: [item("Ir a la escribanía", "2026-10-22T18:00:00-03:00")] });
+    await bot.procesar(texto("hoy a las 18 ir a la escribanía"));
+    const [rec] = await recordatoriosActivos();
+    const confirmacion = `OUT${respuestas.length}`;
+    const sumar = (t: string) => ({ ...base, intencion: "sumar" as const, recordatorio_ids: [rec.id], item: t });
+
+    interpretar.mockResolvedValueOnce(sumar("Enviar presente a Noe"));
+    await bot.procesar(respuestaA(confirmacion, "Enviar presente a noe"));
+    expect((interpretar.mock.calls[1][2] as { respondiendoA: string }).respondiendoA).toContain('Si pide otra cosa sin día ni hora ("enviar presente a Noe"), es sumar a este recordatorio.');
+    expect(respuestas.at(-1)).toBe("Listo 👌 Lo sumé:\n📌 *Ir a la escribanía*\n➕ Enviar presente a Noe\n🗓️ Hoy · 18:00");
+    // Lo mismo dos veces no se repite; otra cosa, sí.
+    interpretar.mockResolvedValueOnce(sumar("enviar presente a Noe")).mockResolvedValueOnce(sumar("comprar sobres"));
+    await bot.procesar(respuestaA(confirmacion, "Enviar presente a noe"));
+    await bot.procesar(respuestaA(confirmacion, "también comprar sobres"));
+    expect((await recordatoriosActivos()).map((r) => [r.id, r.descripcion])).toEqual([[rec.id, "➕ Enviar presente a Noe\n➕ Comprar sobres"]]);
+    // La IA ve lo sumado cuando lo citan otra vez.
+    expect((interpretar.mock.calls[3][2] as { respondiendoA: string }).respondiendoA).toContain('Lo que tiene sumado y su descripción: "➕ Enviar presente a Noe"');
+
+    vi.setSystemTime(local("2026-10-22T18:00"));
+    for (const id of await ocurrenciasVencidas()) await procesarOcurrencia(id);
+    expect(wa.enviados[0].texto).toContain("⏰ *Ir a la escribanía*\n🕒 18:00\n➕ Enviar presente a Noe\n➕ Comprar sobres");
+
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "quitar", recordatorio_ids: [rec.id], item: "Noe" });
+    await bot.procesar(respuestaA(confirmacion, "sacá lo de Noe"));
+    expect(respuestas.at(-1)).toBe("Listo, saqué *Enviar presente a Noe* de *Ir a la escribanía*.");
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "quitar", recordatorio_ids: [rec.id], item: "Pan" });
+    await bot.procesar(respuestaA(confirmacion, "sacá lo del pan"));
+    expect(respuestas.at(-1)).toBe("No encontré «Pan» en *Ir a la escribanía*. Tiene sumado: Comprar sobres.");
+  });
+
+  it("sumar a uno que se repite: va solo a la próxima vez (aparte, a esa hora); con «siempre», al que se repite", async () => {
+    const testa = { ...item("Escribirle a Testa", "2026-10-26T09:00:00-03:00"), recurrencia: "FREQ=WEEKLY;BYDAY=MO" };
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "crear_recordatorio", recordatorios: [testa] });
+    await bot.procesar(texto("todos los lunes a las 9 escribirle a Testa"));
+    const [rec] = await recordatoriosActivos();
+    const confirmacion = `OUT${respuestas.length}`;
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "sumar", recordatorio_ids: [rec.id], item: "llevar café" });
+    await bot.procesar(respuestaA(confirmacion, "llevar café"));
+    expect(respuestas.at(-1)).toBe("Listo 👌 Como *Escribirle a Testa* se repite, lo puse solo para la próxima vez:\n📌 *Llevar café*\n🗓️ Lunes 26/10 · 9:00\nSi va todas las veces, respondé a este mensaje *siempre*.");
+    const activos = async () => (await recordatoriosActivos()).map((r) => [r.titulo, r.rrule ? "se repite" : r.fechaHora.toISOString(), r.descripcion]);
+    expect(await activos()).toEqual([
+      ["Escribirle a Testa", "se repite", null],
+      ["Llevar café", local("2026-10-26T09:00").toISOString(), "Va con: Escribirle a Testa"],
+    ]);
+
+    interpretar.mockResolvedValueOnce({ ...base, intencion: "sumar", recordatorio_ids: [rec.id], item: "Llevar café", siempre: true });
+    await bot.procesar(respuestaA(`OUT${respuestas.length}`, "siempre"));
+    expect(await activos()).toEqual([["Escribirle a Testa", "se repite", "➕ Llevar café"]]);
   });
 
   it("citando un mensaje viejo que ya no está guardado (o un video), usa el texto que manda WhatsApp", async () => {

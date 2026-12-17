@@ -41,6 +41,8 @@ const crear = (titulo: string, fecha: string): Interpretacion => ({
   referencia: null,
   listar_desde: null,
   listar_hasta: null,
+  item: null,
+  siempre: false,
   posponer_minutos: null,
   posponer_hasta: null,
   nota: null,
