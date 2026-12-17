@@ -202,7 +202,7 @@ export function PagosMes({ periodo, onPeriodo, por, onPor, foco, onConfigurar }:
             return (
               <div key={g.titulo}>
                 <h3 className={`px-4 pb-1.5 pt-3 text-xs font-semibold uppercase tracking-wide ${g.color ?? "text-slate-500"}`}>{g.titulo}</h3>
-                <ul className="divide-y divide-slate-100 border-t border-slate-100">
+                <ul className="@container divide-y divide-slate-100 border-t border-slate-100">
                   {delGrupo.map((i) => (
                     <Fila
                       key={i.id}
@@ -287,13 +287,15 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
   const etiqueta = i.boleta !== null ? "Boleta" : ETIQUETA_ORIGEN[i.origen];
   const pendiente = i.estado === "pendiente" || i.estado === "parcial";
   return (
-    // Celular: nombre y monto arriba; fecha, lugar y el botón abajo. Compu: todo en una fila.
+    // Según el ancho de la lista (no de la pantalla: con el chat al costado es angosta). Angosta: nombre y monto arriba;
+    // fecha, lugar y el botón abajo. Mediana: la fecha a la izquierda, arriba nombre y monto, abajo lugar y botón.
+    // Ancha: todo en una fila.
     <li
       id={`pago-${i.id}`}
-      className={`grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors sm:grid-cols-[3.5rem_1fr_9rem_9rem_11.5rem] ${resaltado ? "bg-amber-100 ring-2 ring-inset ring-amber-400" : i.vencido ? "bg-red-50/60" : ""}`}
+      className={`grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors @lg:grid-cols-[3.5rem_1fr_auto] @4xl:grid-cols-[3.5rem_1fr_9rem_9rem_11.5rem] ${resaltado ? "bg-amber-100 ring-2 ring-inset ring-amber-400" : i.vencido ? "bg-red-50/60" : ""}`}
     >
-      <div className={`hidden text-sm font-semibold sm:col-start-1 sm:row-start-1 sm:block ${i.vencido ? "text-red-600" : i.vence ? "text-slate-700" : "text-slate-400"}`}>{i.vence ? diaMes(i.vence) : "Sin vto."}</div>
-      <div className="min-w-0 sm:col-start-2 sm:row-start-1">
+      <div className={`hidden text-sm font-semibold @lg:col-start-1 @lg:row-start-1 @lg:block ${i.vencido ? "text-red-600" : i.vence ? "text-slate-700" : "text-slate-400"}`}>{i.vence ? diaMes(i.vence) : "Sin vto."}</div>
+      <div className="min-w-0 @lg:col-start-2 @lg:row-start-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium text-slate-900">{i.nombre}</span>
           {etiqueta && <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${i.boleta !== null ? "bg-amber-100 text-amber-800" : "bg-sky-100 text-sky-800"}`}>{etiqueta}</span>}
@@ -317,13 +319,13 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
           </div>
         )}
       </div>
-      <div className="text-right sm:col-start-4 sm:row-start-1">
+      <div className="text-right @lg:col-start-3 @lg:row-start-1 @4xl:col-start-4">
         {/* El resumen de una tarjeta muestra lo que hay que pagarle (el total). */}
         <div className="font-semibold tabular-nums text-slate-900">{plata(parte?.monto ?? i.resumen?.total ?? i.monto, i.moneda)}</div>
         <DebajoDelMonto i={i} parte={parte} />
       </div>
-      <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 sm:col-start-3 sm:row-start-1">
-        <span className={`sm:hidden ${i.vencido ? "font-medium text-red-600" : ""}`}>{i.vence ? diaMes(i.vence) : "Sin vto."} ·</span>
+      <div className="flex min-w-0 items-center gap-2 text-xs text-slate-500 @lg:col-start-2 @lg:row-start-2 @4xl:col-start-3 @4xl:row-start-1">
+        <span className={`@lg:hidden ${i.vencido ? "font-medium text-red-600" : ""}`}>{i.vence ? diaMes(i.vence) : "Sin vto."} ·</span>
         <span
           title={i.partes.length > 1 ? i.partes.map((p) => `${p.lugar}: ${plata(p.monto, i.moneda)}`).join(" · ") : undefined}
           className={`truncate rounded-md px-2 py-0.5 ${i.alcance === "repartido" ? "bg-amber-50 text-amber-800" : i.tipo === "negocio" ? "bg-indigo-50 text-indigo-700" : "bg-slate-100 text-slate-600"}`}
@@ -331,7 +333,7 @@ function Fila({ i, por, resaltado, parte, onPagar, acciones }: { i: ItemPago; po
           {i.alcance === "general" ? `General · ${i.tipo}` : i.lugar}
         </span>
       </div>
-      <div className="col-start-2 row-start-2 flex items-center justify-end gap-1 sm:col-start-5 sm:row-start-1">
+      <div className="col-start-2 row-start-2 flex items-center justify-end gap-1 @lg:col-start-3 @4xl:col-start-5 @4xl:row-start-1">
         {pendiente ? (
           <Boton chico variante="primario" icono={<Check className="size-3.5" />} onClick={onPagar}>
             Pagado

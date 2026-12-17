@@ -128,7 +128,7 @@ export function PagosConfig() {
                 <GrupoPlegable key={k1} titulo={g.titulo} detalle={`${g.items.length} ${g.items.length === 1 ? "pago" : "pagos"} · ${textoPorMes(g.items)}`} abierto={abiertos.has(k1)} onAlternar={() => alternar(k1)}>
                   {(verPor.v === "lugar" ? agrupar(g.items, (f) => grupoDeCategoria(f.categoria)) : agrupar(g.items, grupoDeConcepto)).map((sub) => {
                     const k2 = `${k1}:${sub.clave}`;
-                    const filas = <ul className="divide-y divide-slate-100">{sub.items.map(fila)}</ul>;
+                    const filas = <ul className="@container divide-y divide-slate-100">{sub.items.map(fila)}</ul>;
                     // Un concepto con un solo pago va directo, sin otro nivel.
                     if (verPor.v === "categoria" && sub.items.length === 1) return <div key={k2}>{filas}</div>;
                     const cuantos = verPor.v === "categoria" ? `${sub.items.length} lugares` : `${sub.items.length} ${sub.items.length === 1 ? "pago" : "pagos"}`;
@@ -201,12 +201,12 @@ function GrupoPlegable({ titulo, detalle, abierto, onAlternar, subgrupo = false,
 /** Un pago fijo de la lista: nombre, detalle, monto, vencimiento, forma y aviso. */
 function FilaFijo({ f, config, detalle, onEditar, onBorrar }: { f: FijoPago; config: ConfigPagos; detalle: string; onEditar: () => void; onBorrar: () => void }) {
   return (
-    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[1fr_9rem_10rem_9rem_auto]">
+    <li className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-3 @3xl:grid-cols-[1fr_9rem_10rem_9rem_auto]">
       <button onClick={onEditar} className="min-w-0 text-left">
         <div className="font-medium text-slate-900">{f.nombre}</div>
         {detalle && <div className="truncate text-xs text-slate-500">{detalle}</div>}
       </button>
-      <div className="text-right text-sm tabular-nums text-slate-900 sm:text-left">
+      <div className="text-right text-sm tabular-nums text-slate-900 @3xl:text-left">
         {f.variable && "~ "}
         {f.estimado ? plata(f.estimado, f.moneda) : "Sin monto"}
         <div className="text-[11px] text-slate-400">{!f.variable ? "fijo" : f.estimado && f.estimado !== f.monto ? "lo último pagado" : "variable"}</div>
@@ -215,8 +215,8 @@ function FilaFijo({ f, config, detalle, onEditar, onBorrar }: { f: FijoPago; con
         {f.dia ? `Día ${f.dia}` : "Sin vto."} · {FRECUENCIAS_PAGO[f.frecuencia].toLowerCase()}{f.desfase ? " · mes vencido" : ""}
         <div className="text-slate-400">{nombreForma(config.formas, f.formaId) ?? "Sin forma fija"}</div>
       </div>
-      <div className="hidden text-xs text-slate-500 sm:block">{textoAviso(f.avisoDias, config.diasAviso)}</div>
-      <div className="col-start-2 row-span-2 row-start-1 self-center sm:col-start-auto sm:row-span-1">
+      <div className="hidden text-xs text-slate-500 @3xl:block">{textoAviso(f.avisoDias, config.diasAviso)}</div>
+      <div className="col-start-2 row-span-2 row-start-1 self-center @3xl:col-start-auto @3xl:row-span-1">
         <MenuAcciones
           etiqueta={`Acciones de ${f.nombre}`}
           acciones={[
