@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
-import { Bell, Calculator, CalendarDays, CreditCard, FolderOpen, History, LayoutDashboard, Link2, ListChecks, LogOut, Menu, MessageCircle, NotebookPen, Plus, Repeat, ScrollText, Settings, Sparkles, StickyNote, Wallet, X } from "lucide-react";
+import { Bell, BookOpen, Calculator, CalendarDays, CreditCard, FolderOpen, History, LayoutDashboard, Link2, ListChecks, LogOut, Menu, MessageCircle, NotebookPen, Plus, Repeat, ScrollText, Settings, Sparkles, StickyNote, Wallet, X } from "lucide-react";
 import { post } from "../lib/api";
 import { hora } from "../lib/fechas";
 import { useSuscripciones } from "../lib/suscripciones";
@@ -18,6 +18,7 @@ const SECCIONES = [
   { a: "/calendario", texto: "Calendario", icono: CalendarDays },
   { a: "/bloc", texto: "Bloc", icono: NotebookPen },
   { a: "/documentos", texto: "Documentos", icono: FolderOpen },
+  { a: "/libros", texto: "Libros", icono: BookOpen },
   { a: "/pagos", texto: "Pagos", icono: Wallet },
   { a: "/calculadoras", texto: "Calculadoras", icono: Calculator },
   { a: "/suscripciones", texto: "Suscripciones", icono: Repeat },

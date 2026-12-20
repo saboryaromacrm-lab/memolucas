@@ -52,6 +52,8 @@ import { buscarForma, formasActivas } from "../servicios/pagos-formas.js";
 import { cuandoVence, diaDe } from "../servicios/vencimientos.js";
 import { ARCHIVO_MAX_BYTES } from "../servicios/documentos.js";
 import { guardarRecibido, PIDE_DOCUMENTO } from "./ia-documentos.js";
+import { LIBRO_MAX_BYTES, subirLibro } from "../servicios/libros.js";
+import { vaALibros } from "../servicios/libros-reglas.js";
 import { anotarFallaIA, revisarIA, textoFallaIA } from "./estado-ia.js";
 import { ErrorAudio, transcribir } from "../servicios/audio.js";
 import { actualizarNota, borrarNota, crearNota, obtenerNota, relacionadas, todasLasNotas } from "../servicios/notas.js";
@@ -498,9 +500,31 @@ export class Procesador {
     const epigrafe = d.caption?.trim() || null;
     if (!enGrupo() && epigrafe && PIDE_DOCUMENTO.test(epigrafe))
       return this.aDocumentos(msg, { mime: d.mimetype ?? "", nombre: d.fileName ?? "documento", epigrafe, bytes: Number(d.fileLength ?? 0), tipo: "otro" });
+    if (!enGrupo() && vaALibros(d.fileName ?? "", d.mimetype ?? "", epigrafe)) return this.aLibros(msg, { mime: d.mimetype ?? "", nombre: d.fileName ?? "libro", epigrafe, bytes: Number(d.fileLength ?? 0) });
     await registrarAqui({ direccion: "entrante", tipo: "otro", texto: epigrafe, waMessageId: msg.key.id });
     if (enGrupo()) return;
     return this.decir(`${AVISO_FACTURAS}\n📁 Si es para guardarlo en Documentos, mandámelo con «guardalo en documentos».`);
+  }
+
+  /** Un libro mandado por WhatsApp queda en Libros, listo para leer en el panel. */
+  private async aLibros(msg: WAMessage, a: { mime: string; nombre: string; epigrafe: string | null; bytes: number }) {
+    await registrarAqui({ direccion: "entrante", tipo: "otro", texto: a.epigrafe, waMessageId: msg.key.id });
+    if (a.bytes > LIBRO_MAX_BYTES) return this.decir(`Ese libro pesa más de ${LIBRO_MAX_BYTES / 1024 ** 2} MB: no lo puedo guardar.`);
+    let datos: Buffer;
+    try {
+      datos = await this.canal.descargarMedia(msg);
+    } catch (err) {
+      await registrar("error", "bot", "No se pudo descargar el libro", err);
+      return this.decir("No pude bajar el libro 😕. ¿Me lo mandás de nuevo?");
+    }
+    try {
+      const { libro, repetido } = await subirLibro(datos, a.nombre, a.mime);
+      const nombre = `*${libro.titulo}*${libro.autor ? ` de ${libro.autor}` : ""}`;
+      return this.decir(repetido ? `📚 ${nombre} ya estaba en Libros.` : `📚 Guardé ${nombre} en Libros (Por leer). Lo abrís desde el panel, en Libros.`, { intencion: "libro_guardado" });
+    } catch (err) {
+      if (err instanceof ErrorUsuario) return this.decir(`🤔 ${err.message}`);
+      throw err;
+    }
   }
 
   /** Una foto o un archivo con «guardalo en documentos»: la IA lo lee, lo ordena y te dice dónde quedó. */

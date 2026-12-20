@@ -1,6 +1,7 @@
 import {
   boolean,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -14,6 +15,7 @@ import {
 import type { proto } from "baileys";
 import type { PropuestaChat } from "../bot/agente-pagos.js";
 import type { AdjuntoChat } from "../servicios/pagos-chat-adjuntos.js";
+import type { Posicion, PreferenciasLector } from "../servicios/libros-reglas.js";
 
 const ts = (nombre: string) => timestamp(nombre, { withTimezone: true });
 const creadoEn = () => ts("creado_en").notNull().defaultNow();
@@ -102,6 +104,8 @@ export const configuracion = pgTable("configuracion", {
   tarjetasDiasAviso: integer("tarjetas_dias_aviso").notNull().default(2),
   /** Tope de gasto de IA por mes (US$): al llegar, el asistente deja de usarse y queda lo básico. */
   agenteTopeUsd: integer("agente_tope_usd").notNull().default(10),
+  /** Cómo se leen los libros (tema, letra, tamaño, márgenes…): igual en todos los dispositivos. Lo que falta, el de entrada. */
+  lector: jsonb("lector").$type<Partial<PreferenciasLector>>().notNull().default({}),
   /** La IA no anda por algo que no depende del mensaje (sin crédito, clave, Anthropic caído): desde cuándo y por qué. */
   iaFalla: jsonb("ia_falla").$type<{ motivo: MotivoFallaIA; desde: string }>(),
   /**
@@ -876,6 +880,49 @@ export const docArchivo = pgTable(
     creadoEn: creadoEn(),
   },
   (t) => [index("doc_archivo_documento_idx").on(t.documentoId)],
+);
+
+/**
+ * Un libro (EPUB, PDF o TXT), cifrado en MEDIA/libros como <archivo>.bin (y su portada como <archivo>-portada.bin).
+ * Cifrado: { titulo, autor, nombre }. huella: SHA-256 del archivo, para no guardarlo dos veces. posicion: dónde quedó
+ * (null sin empezar) y progreso, de 0 a 1 en todo el libro.
+ */
+export const libro = pgTable(
+  "libro",
+  {
+    id: serial("id").primaryKey(),
+    formato: text("formato").$type<"epub" | "pdf" | "txt">().notNull(),
+    archivo: text("archivo").notNull(),
+    huella: text("huella").notNull(),
+    bytes: integer("bytes").notNull(),
+    datosCifrados: text("datos_cifrados").notNull(),
+    conPortada: boolean("con_portada").notNull().default(false),
+    estante: text("estante").$type<"por_leer" | "leyendo" | "leido">().notNull().default("por_leer"),
+    posicion: jsonb("posicion").$type<Posicion>(),
+    progreso: doublePrecision("progreso").notNull().default(0),
+    abiertoEn: ts("abierto_en"),
+    terminadoEn: ts("terminado_en"),
+    creadoEn: creadoEn(),
+  },
+  (t) => [uniqueIndex("libro_huella_idx").on(t.huella)],
+);
+
+/** Marcador o subrayado (con su color y una nota). Cifrado: { cita, nota }. */
+export const libroMarca = pgTable(
+  "libro_marca",
+  {
+    id: serial("id").primaryKey(),
+    libroId: integer("libro_id")
+      .notNull()
+      .references(() => libro.id, { onDelete: "cascade" }),
+    tipo: text("tipo").$type<"marcador" | "subrayado">().notNull(),
+    color: text("color").$type<"amarillo" | "verde" | "azul" | "rosa">(),
+    posicion: jsonb("posicion").$type<Posicion>().notNull(),
+    progreso: doublePrecision("progreso").notNull().default(0),
+    datosCifrados: text("datos_cifrados").notNull(),
+    creadoEn: creadoEn(),
+  },
+  (t) => [index("libro_marca_libro_idx").on(t.libroId)],
 );
 
 export type Recordatorio = typeof recordatorio.$inferSelect;
