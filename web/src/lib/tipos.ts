@@ -600,3 +600,41 @@ export type CatalogoDocumentos = {
 };
 /** Lo que propone la IA al leer un documento (se revisa antes de guardar). */
 export type PropuestaDocumento = { nombre: string; carpetaId: number | null; etiquetas: string[]; vence: string | null; resumen: string; fijoId: number | null };
+
+// ── Libros ──
+export type TemaLector = "sepia" | "crema" | "blanco" | "pizarra" | "noche";
+export type PreferenciasLector = {
+  tema: TemaLector;
+  nocheAuto: boolean;
+  nocheDesde: string;
+  nocheHasta: string;
+  brillo: number;
+  letra: "literata" | "atkinson" | "dislexia";
+  tamanoCelular: number;
+  tamanoGrande: number;
+  interlineado: number;
+  margenes: "chicos" | "medios" | "grandes";
+  justificado: boolean;
+  doblePagina: boolean;
+};
+/** Un lugar del libro: sección (en PDF, la página desde 0), camino al texto, letra y fracción de la sección. */
+export type PosicionLibro = { s: number; c?: string; o?: number; f: number; hasta?: { c: string; o: number } };
+export type EstanteLibro = "por_leer" | "leyendo" | "leido";
+export type ColorMarca = "amarillo" | "verde" | "azul" | "rosa";
+export type Libro = {
+  id: number;
+  formato: "epub" | "pdf" | "txt";
+  titulo: string;
+  autor: string;
+  nombre: string;
+  bytes: number;
+  conPortada: boolean;
+  estante: EstanteLibro;
+  posicion: PosicionLibro | null;
+  progreso: number;
+  abiertoEn: string | null;
+  terminadoEn: string | null;
+  creadoEn: string;
+};
+export type MarcaLibro = { id: number; tipo: "marcador" | "subrayado"; color: ColorMarca | null; posicion: PosicionLibro; progreso: number; cita: string; nota: string; creadoEn: string };
+export type Biblioteca = { libros: Libro[]; preferencias: PreferenciasLector; maxBytes: number };

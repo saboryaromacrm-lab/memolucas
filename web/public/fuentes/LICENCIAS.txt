@@ -1,0 +1,11 @@
+Letras del lector de Libros. Todas tienen la licencia SIL Open Font License 1.1
+(https://openfontlicense.org): se pueden usar, copiar y distribuir libremente, también dentro de una app.
+
+- Literata (literata.woff2, literata-cursiva.woff2)
+  Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata)
+
+- Atkinson Hyperlegible (atkinson.woff2, atkinson-negrita.woff2, atkinson-cursiva.woff2)
+  Copyright 2020 Braille Institute of America, Inc.
+
+- OpenDyslexic (opendyslexic.woff2, opendyslexic-negrita.woff2)
+  Copyright 2019-2021 Abbie Gonzalez (https://opendyslexic.org)

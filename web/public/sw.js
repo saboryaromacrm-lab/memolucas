@@ -3,6 +3,8 @@
 const CACHE = "memolucas-v3";
 // Lo que llega con «Compartir → Memolucas» (lo lee la página de Documentos y lo borra).
 const COMPARTIDO = "memolucas-compartido";
+// Los libros guardados para leer sin conexión (los guarda la biblioteca con «Guardar en este dispositivo»).
+const LIBROS = "memolucas-libros";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/icono.svg", "/manifest.webmanifest"])));
@@ -10,7 +12,7 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== COMPARTIDO).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== COMPARTIDO && k !== LIBROS).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -30,15 +32,33 @@ async function recibirCompartido(pedido) {
   return Response.redirect("/documentos?compartido=1", 303);
 }
 
+// Libros: el archivo y la tapa guardados salen del dispositivo; la biblioteca y los datos de cada libro van a la red
+// (y se guarda la copia nueva) y sin conexión salen de lo guardado.
+async function desdeLibros(pedido, id, parte) {
+  const cache = await caches.open(LIBROS);
+  if (parte) return (await cache.match(pedido, { ignoreSearch: true })) || fetch(pedido);
+  try {
+    const r = await fetch(pedido);
+    if (r.ok && (!id || (await cache.match(`/api/libros/${id}/archivo`)))) await cache.put(pedido, r.clone());
+    return r;
+  } catch (err) {
+    const guardado = await cache.match(pedido);
+    if (guardado) return guardado;
+    throw err;
+  }
+}
+
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
+  const libro = e.request.method === "GET" && url.origin === location.origin && url.pathname.match(/^\/api\/libros(?:\/(\d+)(\/archivo|\/portada)?)?$/);
+  if (libro) return e.respondWith(desdeLibros(e.request, libro[1], libro[2]));
   if (e.request.method === "POST" && url.origin === location.origin && url.pathname === "/compartir") return e.respondWith(recibirCompartido(e.request));
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api") || url.pathname.startsWith("/health")) return;
   // Red primero; si no hay conexión, lo guardado.
   e.respondWith(
     fetch(e.request)
       .then((r) => {
-        if (r.ok && (url.pathname.startsWith("/assets/") || e.request.mode === "navigate")) {
+        if (r.ok && (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fuentes/") || e.request.mode === "navigate")) {
           const copia = r.clone();
           caches.open(CACHE).then((c) => c.put(e.request.mode === "navigate" ? "/" : e.request, copia));
         }
