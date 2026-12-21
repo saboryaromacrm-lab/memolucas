@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { ArrowDown, ArrowUp, Camera, FileUp, Files, FolderCog, FolderOpen, HardDrive, Images, LayoutGrid, List, Lock, Plus, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, FileUp, Files, Folder, FolderCog, FolderOpen, HardDrive, Images, LayoutGrid, List, Lock, Plus, RotateCcw, Search, Trash2, Upload, X } from "lucide-react";
 import { Boton, Cargando, Deslizable, Encabezado, Insignia, MenuAcciones, Modal, useAccion, Vacio } from "../componentes/ui";
 import { del, post, put } from "../lib/api";
 import { ICONO_TIPO, leerCompartidos, portada, tamano, urlArchivo, vencimiento } from "../lib/documentos";
@@ -54,6 +54,21 @@ export function Documentos() {
   const ver = Number(params.get("ver")) || null;
   const carpetaFiltro = Number(params.get("carpeta")) || undefined;
 
+  // Abrir un documento suma un paso al historial (el «atrás» del celular vuelve a la lista) y, al volver, la lista
+  // queda donde estaba.
+  const lugarLista = useRef(0);
+  const abrir = (id: number) => {
+    lugarLista.current = window.scrollY;
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      n.set("ver", String(id));
+      return n;
+    });
+  };
+  useEffect(() => {
+    if (!ver) requestAnimationFrame(() => window.scrollTo(0, lugarLista.current));
+  }, [ver]);
+
   // Lo que llegó con «Compartir → Memolucas».
   useEffect(() => {
     if (params.get("compartido") !== "1") return;
@@ -96,172 +111,179 @@ export function Documentos() {
       onDrop={soltar}
       className="relative min-h-[60vh]"
     >
-      <Encabezado
-        titulo={papelera ? "Papelera de Documentos" : "Documentos"}
-        subtitulo={
-          papelera ? (
-            `Se borran del todo a los ${DIAS_PAPELERA} días.`
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              <Lock className="size-3.5" /> Se guardan cifrados. Pedile al bot: «mandame el DNI» o «¿cuándo vence el seguro?»
-            </span>
-          )
-        }
-        acciones={
-          papelera ? (
-            <>
-              <Boton onClick={() => cambiar({ papelera: null })}>Volver</Boton>
-              {!!docs?.length && (
-                <Boton
-                  variante="peligro"
-                  icono={<Trash2 className="size-4" />}
-                  onClick={() => confirm("¿Vaciar la papelera? Se borran del todo, con sus archivos.") && void accion(() => del("/api/documentos/papelera"), "Papelera vacía")}
-                >
-                  Vaciar
-                </Boton>
-              )}
-            </>
-          ) : (
-            <>
-              <Boton icono={<FolderCog className="size-4" />} onClick={() => setCarpetas(true)}>
-                Carpetas
-              </Boton>
-              <Boton variante="primario" icono={<Upload className="size-4" />} onClick={subir}>
-                Subir
-              </Boton>
-            </>
-          )
-        }
-      />
+      {ver ? (
+        <VisorDocumento id={ver} onCerrar={() => cambiar({ ver: null })} onEditar={(d) => setEditando({ doc: d })} onAgregar={(d, archivos) => setEditando({ doc: d, archivos })} />
+      ) : (
+        <>
+          <Encabezado
+            titulo={papelera ? "Papelera de Documentos" : "Documentos"}
+            subtitulo={
+              papelera ? (
+                `Se borran del todo a los ${DIAS_PAPELERA} días.`
+              ) : (
+                <span className="inline-flex items-center gap-1">
+                  <Lock className="size-3.5" /> Se guardan cifrados. Pedile al bot: «mandame el DNI» o «¿cuándo vence el seguro?»
+                </span>
+              )
+            }
+            acciones={
+              papelera ? (
+                <>
+                  <Boton onClick={() => cambiar({ papelera: null })}>Volver</Boton>
+                  {!!docs?.length && (
+                    <Boton
+                      variante="peligro"
+                      icono={<Trash2 className="size-4" />}
+                      onClick={() => confirm("¿Vaciar la papelera? Se borran del todo, con sus archivos.") && void accion(() => del("/api/documentos/papelera"), "Papelera vacía")}
+                    >
+                      Vaciar
+                    </Boton>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Boton icono={<FolderCog className="size-4" />} onClick={() => setCarpetas(true)}>
+                    Carpetas
+                  </Boton>
+                  <Boton variante="primario" icono={<Upload className="size-4" />} onClick={subir}>
+                    Subir
+                  </Boton>
+                </>
+              )
+            }
+          />
 
-      {!papelera && (
-        <div className="mb-4 space-y-3">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-              <input className="campo pl-9" placeholder="Buscar: nombre, etiqueta, anotación o lo que dice adentro…" value={q} onChange={(e) => setQ(e.target.value)} />
+          {!papelera && (
+            <div className="mb-4 space-y-3">
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                  <input className="campo pl-9" placeholder="Buscar: nombre, etiqueta, anotación o lo que dice adentro…" value={q} onChange={(e) => setQ(e.target.value)} />
+                </div>
+                <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
+                  {(
+                    [
+                      ["grilla", LayoutGrid, "Tarjetas"],
+                      ["lista", List, "Lista"],
+                    ] as const
+                  ).map(([v, Icono, texto]) => (
+                    <button
+                      key={v}
+                      onClick={() => setVista({ vista: v })}
+                      aria-label={texto}
+                      title={texto}
+                      className={`flex size-9 items-center justify-center rounded-md ${vista === v ? "bg-marca-suave text-marca-profundo" : "text-slate-400 hover:text-slate-700"}`}
+                    >
+                      <Icono className="size-4" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {cat && (
+                <Deslizable className="gap-1.5 sm:flex-wrap">
+                  <Chip activo={!params.get("carpeta")} onClick={() => cambiar({ carpeta: null })}>
+                    Todas
+                  </Chip>
+                  {cat.carpetas
+                    .filter((c) => c.cantidad || carpetaFiltro === c.id)
+                    .map((c) => (
+                      <Chip key={c.id} activo={carpetaFiltro === c.id} onClick={() => cambiar({ carpeta: String(c.id) })}>
+                        {c.nombre} <span className="opacity-60">{c.cantidad}</span>
+                      </Chip>
+                    ))}
+                  {!!cat.sinCarpeta && (
+                    <Chip activo={params.get("carpeta") === "sin"} onClick={() => cambiar({ carpeta: "sin" })}>
+                      Sin carpeta <span className="opacity-60">{cat.sinCarpeta}</span>
+                    </Chip>
+                  )}
+                  <span className="mx-1 w-px shrink-0 bg-slate-200" />
+                  <Chip activo={params.get("vence") === "pronto"} onClick={() => cambiar({ vence: params.get("vence") === "pronto" ? null : "pronto" })} alerta>
+                    Vence pronto
+                  </Chip>
+                  {!!cat.etiquetas.length && (
+                    <select
+                      className={`shrink-0 rounded-full border px-3 py-1.5 text-sm font-medium ${params.get("etiqueta") ? "border-marca-oscuro bg-marca-oscuro text-white" : "border-slate-200 bg-white text-slate-600"}`}
+                      value={params.get("etiqueta") ?? ""}
+                      onChange={(e) => cambiar({ etiqueta: e.target.value || null })}
+                      aria-label="Etiqueta"
+                    >
+                      <option value="">Etiqueta…</option>
+                      {cat.etiquetas.map((e) => (
+                        <option key={e.nombre} value={e.nombre}>
+                          {e.nombre} ({e.cantidad})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Deslizable>
+              )}
+              {fijoNombre && (
+                <div className="flex items-center gap-2 rounded-lg bg-marca-suave px-3 py-2 text-sm text-marca-profundo">
+                  Vinculados al pago <b>{fijoNombre}</b>
+                  <button onClick={() => cambiar({ fijo: null })} className="ml-auto rounded p-1 hover:bg-white/60" aria-label="Quitar filtro">
+                    <X className="size-4" />
+                  </button>
+                </div>
+              )}
             </div>
-            <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
-              {(
-                [
-                  ["grilla", LayoutGrid, "Tarjetas"],
-                  ["lista", List, "Lista"],
-                ] as const
-              ).map(([v, Icono, texto]) => (
-                <button
-                  key={v}
-                  onClick={() => setVista({ vista: v })}
-                  aria-label={texto}
-                  title={texto}
-                  className={`flex size-9 items-center justify-center rounded-md ${vista === v ? "bg-marca-suave text-marca-profundo" : "text-slate-400 hover:text-slate-700"}`}
-                >
-                  <Icono className="size-4" />
-                </button>
+          )}
+
+          {!docs ? (
+            error ? <p className="text-sm text-red-600">{error}</p> : <Cargando />
+          ) : !docs.length ? (
+            <div className="tarjeta">
+              {papelera ? (
+                <Vacio icono={<Trash2 className="size-10" />} titulo="La papelera está vacía" />
+              ) : (
+                <Vacio
+                  icono={<FolderOpen className="size-10" />}
+                  titulo={hayFiltros ? "No hay resultados" : "Todavía no guardaste documentos"}
+                  texto={
+                    hayFiltros
+                      ? "Probá con otra palabra o sacá algún filtro."
+                      : "Subí fotos, PDF o cualquier archivo (también arrastrándolos acá). O mandáselos al bot por WhatsApp con «guardalo en documentos»."
+                  }
+                  accion={
+                    !hayFiltros && (
+                      <Boton variante="primario" icono={<Upload className="size-4" />} onClick={subir}>
+                        Subir el primero
+                      </Boton>
+                    )
+                  }
+                />
+              )}
+            </div>
+          ) : papelera ? (
+            <Papelera docs={docs} />
+          ) : vista === "grilla" ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+              {docs.map((d) => (
+                <TarjetaDoc key={d.id} d={d} onVer={() => abrir(d.id)} />
               ))}
             </div>
-          </div>
-          {cat && (
-            <Deslizable className="gap-1.5 sm:flex-wrap">
-              <Chip activo={!params.get("carpeta")} onClick={() => cambiar({ carpeta: null })}>
-                Todas
-              </Chip>
-              {cat.carpetas
-                .filter((c) => c.cantidad || carpetaFiltro === c.id)
-                .map((c) => (
-                  <Chip key={c.id} activo={carpetaFiltro === c.id} onClick={() => cambiar({ carpeta: String(c.id) })}>
-                    {c.nombre} <span className="opacity-60">{c.cantidad}</span>
-                  </Chip>
-                ))}
-              {!!cat.sinCarpeta && (
-                <Chip activo={params.get("carpeta") === "sin"} onClick={() => cambiar({ carpeta: "sin" })}>
-                  Sin carpeta <span className="opacity-60">{cat.sinCarpeta}</span>
-                </Chip>
-              )}
-              <span className="mx-1 w-px shrink-0 bg-slate-200" />
-              <Chip activo={params.get("vence") === "pronto"} onClick={() => cambiar({ vence: params.get("vence") === "pronto" ? null : "pronto" })} alerta>
-                Vence pronto
-              </Chip>
-              {!!cat.etiquetas.length && (
-                <select
-                  className={`shrink-0 rounded-full border px-3 py-1.5 text-sm font-medium ${params.get("etiqueta") ? "border-marca-oscuro bg-marca-oscuro text-white" : "border-slate-200 bg-white text-slate-600"}`}
-                  value={params.get("etiqueta") ?? ""}
-                  onChange={(e) => cambiar({ etiqueta: e.target.value || null })}
-                  aria-label="Etiqueta"
-                >
-                  <option value="">Etiqueta…</option>
-                  {cat.etiquetas.map((e) => (
-                    <option key={e.nombre} value={e.nombre}>
-                      {e.nombre} ({e.cantidad})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Deslizable>
+          ) : (
+            <div className="tarjeta divide-y divide-slate-100">
+              {docs.map((d) => (
+                <FilaDoc key={d.id} d={d} onVer={() => abrir(d.id)} />
+              ))}
+            </div>
           )}
-          {fijoNombre && (
-            <div className="flex items-center gap-2 rounded-lg bg-marca-suave px-3 py-2 text-sm text-marca-profundo">
-              Vinculados al pago <b>{fijoNombre}</b>
-              <button onClick={() => cambiar({ fijo: null })} className="ml-auto rounded p-1 hover:bg-white/60" aria-label="Quitar filtro">
-                <X className="size-4" />
+
+          {!papelera && cat && (
+            <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+              <span className={`inline-flex items-center gap-1 ${cat.espacio.alerta ? "font-medium text-amber-700" : ""}`}>
+                <HardDrive className="size-3.5" />
+                {tamano(cat.espacio.bytes)} en {cat.espacio.documentos} {cat.espacio.documentos === 1 ? "documento" : "documentos"}
+                {cat.espacio.discoLibre !== null && ` · quedan ${tamano(cat.espacio.discoLibre)} libres en el servidor`}
+                {cat.espacio.alerta && " (poco espacio)"}
+              </span>
+              <button onClick={() => cambiar({ papelera: "1" })} className="inline-flex items-center gap-1 hover:text-slate-800">
+                <Trash2 className="size-3.5" /> Papelera
               </button>
             </div>
           )}
-        </div>
-      )}
 
-      {!docs ? (
-        error ? <p className="text-sm text-red-600">{error}</p> : <Cargando />
-      ) : !docs.length ? (
-        <div className="tarjeta">
-          {papelera ? (
-            <Vacio icono={<Trash2 className="size-10" />} titulo="La papelera está vacía" />
-          ) : (
-            <Vacio
-              icono={<FolderOpen className="size-10" />}
-              titulo={hayFiltros ? "No hay resultados" : "Todavía no guardaste documentos"}
-              texto={
-                hayFiltros
-                  ? "Probá con otra palabra o sacá algún filtro."
-                  : "Subí fotos, PDF o cualquier archivo (también arrastrándolos acá). O mandáselos al bot por WhatsApp con «guardalo en documentos»."
-              }
-              accion={
-                !hayFiltros && (
-                  <Boton variante="primario" icono={<Upload className="size-4" />} onClick={subir}>
-                    Subir el primero
-                  </Boton>
-                )
-              }
-            />
-          )}
-        </div>
-      ) : papelera ? (
-        <Papelera docs={docs} />
-      ) : vista === "grilla" ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
-          {docs.map((d) => (
-            <TarjetaDoc key={d.id} d={d} onVer={() => cambiar({ ver: String(d.id) })} />
-          ))}
-        </div>
-      ) : (
-        <div className="tarjeta divide-y divide-slate-100">
-          {docs.map((d) => (
-            <FilaDoc key={d.id} d={d} onVer={() => cambiar({ ver: String(d.id) })} />
-          ))}
-        </div>
-      )}
-
-      {!papelera && cat && (
-        <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
-          <span className={`inline-flex items-center gap-1 ${cat.espacio.alerta ? "font-medium text-amber-700" : ""}`}>
-            <HardDrive className="size-3.5" />
-            {tamano(cat.espacio.bytes)} en {cat.espacio.documentos} {cat.espacio.documentos === 1 ? "documento" : "documentos"}
-            {cat.espacio.discoLibre !== null && ` · quedan ${tamano(cat.espacio.discoLibre)} libres en el servidor`}
-            {cat.espacio.alerta && " (poco espacio)"}
-          </span>
-          <button onClick={() => cambiar({ papelera: "1" })} className="inline-flex items-center gap-1 hover:text-slate-800">
-            <Trash2 className="size-3.5" /> Papelera
-          </button>
-        </div>
+        </>
       )}
 
       {arrastrando && (
@@ -317,13 +339,6 @@ export function Documentos() {
         />
       ))}
 
-      {ver && !editando && (
-        <VisorDocumento
-          id={ver}
-          onCerrar={() => cambiar({ ver: null })}
-          onEditar={(d) => setEditando({ doc: d })}
-        />
-      )}
       {editando && cat && (
         <EditorDocumento
           doc={editando.doc}
@@ -356,10 +371,22 @@ function Chip({ activo, alerta, onClick, children }: { activo: boolean; alerta?:
   );
 }
 
-/** La miniatura del documento, o el ícono de su primer archivo. */
-function Miniatura({ d, clase }: { d: DocumentoVista; clase: string }) {
+/**
+ * Cómo se ve el documento en la lista: con varios archivos, una carpeta con cuántos tiene; con uno, su miniatura (o el
+ * ícono de su tipo).
+ */
+function Miniatura({ d, clase, chica }: { d: DocumentoVista; clase: string; chica?: boolean }) {
+  if (d.archivos.length > 1)
+    return (
+      <div className={`flex items-center justify-center bg-marca-suave/60 ${clase}`}>
+        <span className="relative flex size-3/5 max-h-28 items-center justify-center">
+          <Folder className="size-full text-marca-oscuro/80" fill="currentColor" strokeWidth={1} />
+          <span className={`absolute inset-x-0 top-[55%] -translate-y-1/2 text-center font-bold text-white ${chica ? "text-[10px]" : "text-lg"}`}>{d.archivos.length}</span>
+        </span>
+      </div>
+    );
   const p = portada(d);
-  const Icono = d.archivos[0] ? ICONO_TIPO[d.archivos[0].tipo] : FolderOpen;
+  const Icono = ICONO_TIPO[d.archivos[0]?.tipo ?? "otro"];
   return (
     <div className={`flex items-center justify-center overflow-hidden bg-slate-50 ${clase}`}>
       {p ? <img src={urlArchivo(p.id, { mini: true })} alt="" loading="lazy" className="size-full object-cover object-top" /> : <Icono className="size-1/3 max-h-10 max-w-10 text-slate-300" />}
@@ -373,11 +400,10 @@ function TarjetaDoc({ d, onVer }: { d: DocumentoVista; onVer: () => void }) {
     <button onClick={onVer} className="tarjeta flex flex-col overflow-hidden text-left transition hover:border-slate-300 hover:shadow-md">
       <div className="relative">
         <Miniatura d={d} clase="aspect-[4/3] w-full" />
-        {d.archivos.length > 1 && <span className="absolute bottom-1.5 right-1.5 rounded-md bg-slate-900/70 px-1.5 py-0.5 text-[11px] font-medium text-white">{d.archivos.length}</span>}
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">
         <span className="line-clamp-2 text-sm font-semibold text-slate-800">{d.nombre}</span>
-        {d.carpeta && <span className="truncate text-xs text-slate-500">{d.carpeta}</span>}
+        {(d.carpeta || d.archivos.length > 1) && <span className="truncate text-xs text-slate-500">{[d.archivos.length > 1 && `${d.archivos.length} archivos`, d.carpeta].filter(Boolean).join(" · ")}</span>}
         {(v || d.etiquetas.length > 0) && (
           <div className="mt-auto flex flex-wrap gap-1 pt-1">
             {v && <Insignia className={v.clase}>{v.texto}</Insignia>}
@@ -397,7 +423,7 @@ function FilaDoc({ d, onVer }: { d: DocumentoVista; onVer: () => void }) {
   const v = vencimiento(d);
   return (
     <button onClick={onVer} className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50">
-      <Miniatura d={d} clase="size-12 shrink-0 rounded-lg border border-slate-200" />
+      <Miniatura d={d} clase="size-12 shrink-0 rounded-lg border border-slate-200" chica />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-slate-800">{d.nombre}</p>
         <p className="truncate text-xs text-slate-500">
@@ -418,7 +444,7 @@ function Papelera({ docs }: { docs: DocumentoVista[] }) {
         const quedan = Math.max(0, DIAS_PAPELERA - Math.floor((Date.now() - new Date(d.borradoEn!).getTime()) / 86_400_000));
         return (
           <div key={d.id} className="flex items-center gap-3 px-3 py-2.5">
-            <Miniatura d={d} clase="size-12 shrink-0 rounded-lg border border-slate-200 opacity-70" />
+            <Miniatura d={d} clase="size-12 shrink-0 rounded-lg border border-slate-200 opacity-70" chica />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-slate-700">{d.nombre}</p>
               <p className="text-xs text-slate-500">

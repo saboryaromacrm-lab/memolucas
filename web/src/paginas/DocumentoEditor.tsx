@@ -25,8 +25,9 @@ const desdeDoc = (d: DocumentoVista | null, carpetaInicial?: number): Campos => 
 const seLee = (a: ArchivoDoc) => a.tipo === "imagen" || a.tipo === "pdf";
 
 /**
- * Crear o editar un documento. Con archivos nuevos (subir o «Compartir»): crea el documento, sube los archivos uno por
- * uno, la IA los lee y completa lo que no tocaste; revisás y guardás. Si cancelás uno nuevo, no queda nada.
+ * Crear o editar un documento. Con archivos nuevos (subir o «Compartir»): crea el documento (o se los suma al que ya
+ * existía), sube los archivos uno por uno, la IA los lee y completa lo que no tocaste; revisás y guardás. Si cancelás
+ * uno nuevo, no queda nada.
  */
 export function EditorDocumento({
   doc: inicial,
@@ -114,11 +115,12 @@ export function EditorDocumento({
     if (subidos.some(seLee)) await leerConIa(d.id);
   };
 
-  // Uno nuevo: se crea con el nombre del primer archivo y se suben.
+  // Uno nuevo: se crea con el nombre del primer archivo y se suben. Uno que ya existía: se le suman.
   const arrancado = useRef(false);
   useEffect(() => {
-    if (!esNuevo || arrancado.current || !archivosNuevos?.length) return;
+    if (arrancado.current || !archivosNuevos?.length) return;
     arrancado.current = true;
+    if (inicial) return void subir(inicial, archivosNuevos.slice(0, 20));
     void (async () => {
       const nombre = nombreDeArchivo(archivosNuevos[0].name);
       setC((x) => ({ ...x, nombre }));
