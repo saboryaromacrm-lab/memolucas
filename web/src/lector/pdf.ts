@@ -83,16 +83,19 @@ export async function abrirPdf(datos: Uint8Array, clave?: string): Promise<PdfAb
 }
 
 /** La primera hoja como imagen, para la tapa en la biblioteca. */
-export async function portadaPdf(doc: PDFDocumentProxy): Promise<Blob | null> {
+export const portadaPdf = (doc: PDFDocumentProxy) => primeraHoja(doc, 600, "image/webp");
+
+/** La primera hoja como imagen de este ancho (la portada, o para copiarla y pegarla en otro lado). */
+export async function primeraHoja(doc: PDFDocumentProxy, ancho: number, tipo: "image/webp" | "image/png"): Promise<Blob | null> {
   const pagina = await doc.getPage(1);
   const vista = pagina.getViewport({
-    scale: 600 / pagina.getViewport({ scale: 1 }).width,
+    scale: ancho / pagina.getViewport({ scale: 1 }).width,
   });
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(vista.width);
   canvas.height = Math.round(vista.height);
   await pagina.render({ canvas, viewport: vista }).promise;
-  return new Promise((r) => canvas.toBlob(r, "image/webp", 0.85));
+  return new Promise((r) => canvas.toBlob(r, tipo, 0.85));
 }
 
 const OSCUROS: TemaLector[] = ["noche", "pizarra"];
