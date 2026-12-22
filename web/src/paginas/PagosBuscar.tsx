@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
-import { Check, Download, FileText, Paperclip, Search, Undo2, Wallet } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, Download, FileText, Paperclip, Pencil, Search, Undo2, Wallet } from "lucide-react";
 import { Cargando, MenuAcciones, Vacio, useAccion } from "../componentes/ui";
 import { post } from "../lib/api";
 import { plata } from "../lib/numeros";
 import { diaMes, mesCorto, nombreMes, porcentaje, soloMes } from "../lib/pagos";
+import { sinTildes } from "../lib/textos";
 import type { BusquedaPagos, ConceptoBuscado, ConfigPagos, ItemPago } from "../lib/tipos";
 import { useDatos } from "../lib/vivo";
-import { DebajoDelMonto, ModalPago } from "./PagosMes";
+import { DebajoDelMonto, ModalDelMes, ModalPago } from "./PagosMes";
 
 type Filtros = { estado: "" | "pagado" | "porPagar"; lugar: string; anio: string };
 const SIN_FILTROS: Filtros = { estado: "", lugar: "", anio: "" };
@@ -32,6 +33,7 @@ export function PagosBuscar({ texto, onVer }: { texto: string; onVer: (i: ItemPa
   const { datos, error } = useDatos<BusquedaPagos>(q.length >= 2 ? `/api/pagos/buscar?${parametros}` : null, ["pagos", "suscripciones", "tarjetas"]);
   const config = useDatos<ConfigPagos>("/api/pagos/config", ["pagos", "tarjetas"]).datos;
   const [pago, setPago] = useState<{ i: ItemPago; corregir: boolean } | null>(null);
+  const [delMes, setDelMes] = useState<ItemPago | null>(null);
   const accion = useAccion();
 
   const filtro = (campo: keyof Filtros, valor: string) => setFiltros((f) => ({ ...f, [campo]: valor }));
@@ -40,6 +42,7 @@ export function PagosBuscar({ texto, onVer }: { texto: string; onVer: (i: ItemPa
     (i.estado === "pendiente" || i.estado === "parcial") && { texto: "Pagado", icono: <Check />, onClick: () => setPago({ i, corregir: false }) },
     (i.estado === "pagado" || i.estado === "parcial") && { texto: "Editar pago (forma, fecha o monto)", icono: <Wallet />, onClick: () => setPago({ i, corregir: true }) },
     (i.estado === "pagado" || i.estado === "parcial") && { texto: "Desmarcar el pago", icono: <Undo2 />, onClick: () => void accion(() => post(`/api/pagos/${i.id}/desmarcar`), "Desmarcado") },
+    { texto: "Monto, vencimiento u observación del mes", icono: <Pencil />, onClick: () => setDelMes(i) },
     !!i.comprobante && { texto: "Ver comprobante", icono: <FileText />, onClick: () => void window.open(`/api/pagos/${i.id}/comprobante`, "_blank") },
     { texto: "Ver en el mes", icono: <Search />, onClick: () => onVer(i) },
   ];
@@ -76,12 +79,13 @@ export function PagosBuscar({ texto, onVer }: { texto: string; onVer: (i: ItemPa
             {datos.mas > 0 && ` · y ${datos.mas} más: escribí algo más preciso para verlos`}
           </p>
           {datos.conceptos.map((c) => (
-            <Concepto key={c.clave} c={c} onVer={onVer} acciones={acciones} />
+            <Concepto key={c.clave} c={c} buscado={q} onVer={onVer} acciones={acciones} />
           ))}
         </>
       )}
 
       {pago && config && <ModalPago {...pago} formas={config.formas} onCerrar={() => setPago(null)} />}
+      {delMes && <ModalDelMes i={delMes} onCerrar={() => setDelMes(null)} />}
     </div>
   );
 }
@@ -98,8 +102,10 @@ function Elegir({ etiqueta, valor, onCambio, opciones }: { etiqueta: string; val
   );
 }
 
-function Concepto({ c, onVer, acciones }: { c: ConceptoBuscado; onVer: (i: ItemPago) => void; acciones: (i: ItemPago) => Parameters<typeof MenuAcciones>[0]["acciones"] }) {
+function Concepto({ c, buscado, onVer, acciones }: { c: ConceptoBuscado; buscado: string; onVer: (i: ItemPago) => void; acciones: (i: ItemPago) => Parameters<typeof MenuAcciones>[0]["acciones"] }) {
   const v = c.enElAnio?.variacion;
+  // La de todos los meses va una sola vez (si se juntaron conceptos con observaciones distintas, cada una).
+  const notas = [...new Set(c.meses.map((i) => i.notaConcepto).filter(Boolean))].join(" · ");
   return (
     <section className="@container overflow-hidden rounded-xl border border-slate-200 bg-white">
       <header className="flex items-start gap-3 px-4 pt-3">
@@ -108,6 +114,7 @@ function Concepto({ c, onVer, acciones }: { c: ConceptoBuscado; onVer: (i: ItemP
             {c.nombre} <span className="font-normal text-slate-500">· {c.lugar}</span>
           </h3>
           <div className="text-xs text-slate-500">{c.categoria}</div>
+          {notas && <Observacion texto={notas} buscado={buscado} />}
         </div>
         <Linea serie={c.serie} moneda={c.moneda} />
       </header>
@@ -124,7 +131,7 @@ function Concepto({ c, onVer, acciones }: { c: ConceptoBuscado; onVer: (i: ItemP
       </dl>
       <ul className="divide-y divide-slate-100 border-t border-slate-100">
         {c.meses.map((i) => (
-          <Mes key={i.id} i={i} onVer={() => onVer(i)} acciones={acciones(i)} />
+          <Mes key={i.id} i={i} buscado={buscado} onVer={() => onVer(i)} acciones={acciones(i)} />
         ))}
       </ul>
     </section>
@@ -148,8 +155,8 @@ const ESTADO: Record<ItemPago["estado"], [string, string]> = {
   omitido: ["No va", "bg-slate-100 text-slate-400"],
 };
 
-/** Un mes: de qué mes es y cuándo se paga, el estado (con la fecha y la forma), el monto con su variación y el comprobante. */
-function Mes({ i, onVer, acciones }: { i: ItemPago; onVer: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
+/** Un mes: de qué mes es y cuándo se paga, el estado (con la fecha y la forma), el monto con su variación, el comprobante y la observación. */
+function Mes({ i, buscado, onVer, acciones }: { i: ItemPago; buscado: string; onVer: () => void; acciones: Parameters<typeof MenuAcciones>[0]["acciones"] }) {
   const [estado, color] = i.vencido ? ["Vencido", "bg-red-100 text-red-700"] : ESTADO[i.estado];
   return (
     <li
@@ -184,8 +191,57 @@ function Mes({ i, onVer, acciones }: { i: ItemPago; onVer: () => void; acciones:
       <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
         <MenuAcciones etiqueta={`Acciones de ${i.nombre} de ${soloMes(i.periodo)}`} acciones={acciones} />
       </div>
+      {i.nota && (
+        <div className="col-span-3 @xl:col-start-2">
+          <Observacion texto={i.nota} buscado={buscado} />
+        </div>
+      )}
     </li>
   );
+}
+
+/** Una observación: hasta 2 renglones con «ver más» si sigue, y lo buscado marcado. */
+function Observacion({ texto, buscado }: { texto: string; buscado: string }) {
+  const caja = useRef<HTMLDivElement>(null);
+  const [abierta, setAbierta] = useState(false);
+  const [sigue, setSigue] = useState(false);
+  useLayoutEffect(() => {
+    const medir = () => caja.current && setSigue(caja.current.scrollHeight > caja.current.clientHeight + 1);
+    medir();
+    const o = new ResizeObserver(medir);
+    if (caja.current) o.observe(caja.current);
+    return () => o.disconnect();
+  }, [texto]);
+  return (
+    <div className="mt-0.5 text-xs text-slate-500">
+      <div ref={caja} className={`whitespace-pre-line break-words ${abierta ? "" : "line-clamp-2"}`}>
+        <Marcado texto={texto} buscado={buscado} />
+      </div>
+      {(sigue || abierta) && (
+        <button
+          type="button"
+          onClick={(e) => (e.stopPropagation(), setAbierta(!abierta))}
+          onKeyDown={(e) => e.stopPropagation()}
+          className="-my-1 py-1.5 pr-3 font-medium text-marca-oscuro hover:underline"
+        >
+          {abierta ? "ver menos" : "ver más"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** El texto con las palabras buscadas marcadas (sin importar tildes ni mayúsculas). */
+function Marcado({ texto, buscado }: { texto: string; buscado: string }) {
+  const palabras = sinTildes(buscado).split(/\s+/).filter((p) => p.length >= 3);
+  // Una letra del texto sin tildes por cada letra del original (un emoji queda como un lugar vacío), así las posiciones coinciden.
+  const letras = [...texto];
+  const plano = letras.map((l) => (sinTildes(l).length === 1 ? sinTildes(l) : "\0")).join("");
+  const marcas = new Array<boolean>(letras.length).fill(false);
+  for (const p of palabras) for (let k = plano.indexOf(p); k >= 0; k = plano.indexOf(p, k + 1)) marcas.fill(true, k, k + p.length);
+  const partes: { texto: string; marca: boolean }[] = [];
+  letras.forEach((l, k) => (partes.at(-1)?.marca === marcas[k] ? (partes.at(-1)!.texto += l) : partes.push({ texto: l, marca: marcas[k] })));
+  return partes.map((p, k) => (p.marca ? <mark key={k} className="rounded-sm bg-yellow-200 text-slate-800">{p.texto}</mark> : p.texto));
 }
 
 /** Lo pagado mes a mes, en una línea chiquita (desde dos pagos). */
